@@ -320,6 +320,15 @@
         ].filter(Boolean).join('<br>') },
       { label: 'Abonnementen',      value: formatEur(enhanced.mrr), mask: true, sub: totalMembers + ' actieve leden' },
       { label: 'Mailinglijst',      value: data.marketingOptIns ?? 0,  sub: 'opt-ins via het boekingsproces' },
+      (() => {
+        const b = data.buddies || {};
+        const pct = b.total_users > 0 ? Math.round((b.with_buddy || 0) / b.total_users * 100) : 0;
+        return { label: "Klanten met buddy's", value: b.with_buddy ?? 0, sub: [
+          `${pct}% van alle klanten`,
+          `${b.with_multiple ?? 0} met 2 of meer buddy's`,
+          `${b.pairs ?? 0} koppels · ${b.pending ?? 0} open verzoeken`,
+        ].join('<br>') };
+      })(),
     ].map(s => `
       <div class="stat-card">
         <div class="stat-card__label">${s.label}</div>

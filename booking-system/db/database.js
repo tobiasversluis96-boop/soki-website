@@ -2844,7 +2844,7 @@ const queries = {
   },
 
   getAnalytics: async () => {
-    const [total, confirmed, revenue, giftRevenue, punchRevenue, perType, perWeek, avgGroup, cancelRate, optIns] = await Promise.all([
+    const [total, confirmed, revenue, giftRevenue, punchRevenue, perType, perWeek, avgGroup, cancelRate, optIns, buddyStats] = await Promise.all([
       pool.query("SELECT COUNT(*)::int AS n FROM bookings WHERE status != 'cancelled'"),
       pool.query("SELECT COUNT(*)::int AS n FROM bookings WHERE status = 'confirmed'"),
       // Alleen echt via Stripe betaalde boekingen; credits/cadeaubon-boekingen zijn geen kasomzet.
@@ -2874,6 +2874,21 @@ const queries = {
       pool.query("SELECT COALESCE(AVG(group_size),0)::numeric(4,1) AS n FROM bookings WHERE status != 'cancelled'"),
       pool.query("SELECT COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled, COUNT(*)::int AS total FROM bookings WHERE COALESCE(cancel_reason, '') <> 'unpaid'"),
       pool.query('SELECT COUNT(*)::int AS n FROM users WHERE marketing_opt_in_at IS NOT NULL'),
+      // Buddy's: klanten met 1 of meer geaccepteerde buddy's (per kant geteld)
+      pool.query(`
+        WITH per_user AS (
+          SELECT user_id, COUNT(*)::int AS n FROM (
+            SELECT requester_id AS user_id FROM buddies WHERE status = 'accepted'
+            UNION ALL
+            SELECT addressee_id FROM buddies WHERE status = 'accepted'
+          ) x GROUP BY user_id
+        )
+        SELECT
+          (SELECT COUNT(*)::int FROM per_user)                       AS with_buddy,
+          (SELECT COUNT(*)::int FROM per_user WHERE n >= 2)          AS with_multiple,
+          (SELECT COUNT(*)::int FROM buddies WHERE status = 'accepted') AS pairs,
+          (SELECT COUNT(*)::int FROM buddies WHERE status = 'pending')  AS pending,
+          (SELECT COUNT(*)::int FROM users)                          AS total_users`),
     ]);
     return {
       totalBookings:     total.rows[0].n,
@@ -2886,6 +2901,7 @@ const queries = {
       avgGroupSize:      avgGroup.rows[0].n,
       cancellationRate:  cancelRate.rows[0],
       marketingOptIns:   optIns.rows[0].n,
+      buddies:           buddyStats.rows[0],
     };
   },
 
