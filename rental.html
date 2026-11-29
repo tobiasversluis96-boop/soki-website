@@ -413,6 +413,10 @@
                 <input type="email" id="rental-email" name="email" placeholder="your@email.com" autocomplete="email" required data-i18n-placeholder="email.placeholder" />
               </div>
             </div>
+            <div class="form-group">
+              <label for="rental-phone" data-i18n="rental.form.phone">Phone number</label>
+              <input type="tel" id="rental-phone" name="phone" placeholder="06 12345678" autocomplete="tel" inputmode="tel" required pattern="[0-9+()\-\s]{8,20}" />
+            </div>
             <div class="form-row">
               <div class="form-group">
                 <label for="rental-date" data-i18n="rental.form.date">Preferred date (optional)</label>
@@ -484,7 +488,7 @@
     </div>
   </footer>
 
-  <script src="translations.js?v=20261129-1"></script>
+  <script src="translations.js?v=20261129-2"></script>
   <script src="main.js?v=20261024-1"></script>
   <script>
     /* ===== VERHUUR-AANVRAAG - gebruikt bestaand contact-endpoint ===== */
@@ -497,6 +501,7 @@
       errEl.style.display = 'none';
 
       var parts = ['[Verhuur-aanvraag via /rental]'];
+      parts.push('Telefoon: ' + document.getElementById('rental-phone').value.trim());
       var date = document.getElementById('rental-date').value;
       var size = document.getElementById('rental-size').value;
       if (date) parts.push('Voorkeursdatum: ' + date);
@@ -510,6 +515,7 @@
           name:    document.getElementById('rental-name').value,
           email:   document.getElementById('rental-email').value,
           message: parts.join('\n'),
+          phone:   document.getElementById('rental-phone').value,
           website: document.getElementById('rental-website').value,
         }),
       }).then(function (r) {

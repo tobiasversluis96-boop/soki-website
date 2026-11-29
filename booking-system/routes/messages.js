@@ -83,14 +83,18 @@ router.post('/feedback', async (req, res) => {
 
 // POST /api/messages/contact - publiek contact-/samenwerkingsformulier (About-pagina)
 router.post('/contact', async (req, res) => {
-  const { name, email, message, website } = req.body;
+  const { name, email, message, website, phone } = req.body;
   if (website) return res.status(201).json({ ok: true }); // honeypot: stil negeren
 
   const guestName  = String(name || '').trim();
   const guestEmail = String(email || '').trim().toLowerCase();
+  const guestPhone = String(phone || '').trim();
   const body       = String(message || '').trim();
   if (!guestName) return res.status(400).json({ error: 'Vul je naam in.' });
   if (!guestEmail || !guestEmail.includes('@')) return res.status(400).json({ error: 'Vul een geldig e-mailadres in.' });
+  // Verhuur-aanvragen sturen een verplicht telefoonnummer mee (staat ook in het bericht)
+  if (phone !== undefined && !/^[0-9+()\-\s]{8,20}$/.test(guestPhone))
+    return res.status(400).json({ error: 'Vul een geldig telefoonnummer in.' });
   if (!body) return res.status(400).json({ error: 'Schrijf een bericht.' });
   if (body.length > 5000 || guestName.length > 200 || guestEmail.length > 200)
     return res.status(400).json({ error: 'Bericht te lang.' });
