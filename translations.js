@@ -131,7 +131,8 @@ var SOKI_I18N = {
     'type.everyday.desc': '50 minutes of access to our sauna and ice baths, plus unlimited time to unwind in our lounge. A free-flow experience: no fixed programme, just move at your own pace.',
     'type.social.desc':   '1hr 20 minutes of access to our sauna and ice baths, plus unlimited lounge time. Curl up with a book, meditate, catch up with friends or meet someone new.',
     'type.ambient.desc':  'A curated DJ transforms the sauna into an immersive listening lounge. A 3-hour evening including 80 minutes of sauna time, one group opens the night in the sauna, the other closes with it.',
-    'type.ambient.label': '€25 · 3 hrs',
+    'type.ambient.label': 'From €25 · 3 hrs',
+    'sessions.ambient.price': 'From €25',
     'type.aufguss.desc':  'A traditional sauna ritual led by one of our in-house sauna masters. Essential oils are poured over hot stones to create a burst of steam. Expect a visualisation or meditation.',
 
     /* --- Homepage values --- */
@@ -805,7 +806,8 @@ var SOKI_I18N = {
     'type.everyday.desc': '50 minuten toegang tot onze sauna en ijsbaden, plus onbeperkte tijd in onze lounge. Een vrije ervaring: geen vast programma, beweeg op jouw eigen tempo.',
     'type.social.desc':   '1 uur en 20 minuten toegang tot onze sauna en ijsbaden, plus onbeperkte loungetijd. Pak een boek, mediteer, praat bij met vrienden of ontmoet nieuwe mensen.',
     'type.ambient.desc':  'Een gecureerde DJ transformeert de sauna in een meeslepende luisterlounge. Een avond van 3 uur met daarin 80 minuten saunatijd, de ene groep opent de avond in de sauna, de andere sluit ermee af.',
-    'type.ambient.label': '€25 · 3 uur',
+    'type.ambient.label': 'Vanaf €25 · 3 uur',
+    'sessions.ambient.price': 'Vanaf €25',
     'type.aufguss.desc':  'Een traditioneel saunaritueel geleid door onze saunameesters. Essentiële oliën over hete stenen creëren een stoomstoot. Verwacht een visualisatie of meditatie.',
 
     /* --- Homepage values --- */

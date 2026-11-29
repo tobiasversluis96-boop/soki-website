@@ -330,6 +330,19 @@ async function initializeDB() {
   // eerst) en 21:30-23:00 (sauna als afsluiting). Bestaande boekingen en wachtlijst
   // gaan naar groep 1. Datumbereik is bewust begrensd zodat nieuw gegenereerde
   // slots nooit geraakt worden.
+  // Ambient-prijsdifferentiatie (nov 2026): de 20:00-groep kost €27,50, de
+  // 21:30-groep blijft €25 (prijs van het sessietype). Alleen geplande slots
+  // zonder eigen prijs; bestaande boekingen houden hun betaalde prijs.
+  await runOnce('ambient_early_price_nov2026', async () => {
+    await pool.query(`
+      UPDATE time_slots ts SET price_cents = 2750
+      FROM session_types st
+      WHERE ts.session_type_id = st.id AND st.name = 'Ambient Sauna'
+        AND ts.start_time = '20:00' AND ts.price_cents IS NULL
+        AND ts.is_cancelled = FALSE AND COALESCE(ts.is_private, FALSE) = FALSE
+        AND ts.date >= to_char(NOW() AT TIME ZONE 'Europe/Amsterdam', 'YYYY-MM-DD')`);
+  });
+
   await runOnce('ambient_reslot_sept2026', async () => {
     await pool.query(`
       UPDATE bookings b SET time_slot_id = g1.id

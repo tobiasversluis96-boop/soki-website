@@ -356,6 +356,17 @@ async function validateSpecial(sessionTypeId, edition, priceCents, isPrivate) {
   return null;
 }
 
+// Ambient: de eerste groep (20:00, sauna eerst) kost standaard €2,50 meer dan
+// de tweede groep (21:30). Geldt alleen als er geen eigen prijs is ingevuld.
+const AMBIENT_EARLY_START = '20:00';
+const AMBIENT_EARLY_PRICE_CENTS = 2750;
+function defaultSlotPrice(type, startTime, price) {
+  if (price !== null && price !== undefined) return price;
+  if (type && /ambient/i.test(type.name || '') && String(startTime).slice(0, 5) === AMBIENT_EARLY_START)
+    return AMBIENT_EARLY_PRICE_CENTS;
+  return price;
+}
+
 router.get('/slots', requireStaff('slots'), async (req, res) => {
   const slots = await queries.getAllSlots(req.query);
   res.json(slots);
@@ -377,6 +388,7 @@ router.post('/slots/bulk', requireAdmin, async (req, res) => {
   if (specialError) return res.status(400).json({ error: specialError });
 
   const results = { created: 0, skipped: 0, errors: [], conflicts: [] };
+  const typesById = new Map((await queries.getAllSessionTypes()).map(t => [t.id, t]));
   for (const s of slots) {
     try {
       const overlap = await queries.findOverlappingSlot(s.date, s.start_time, s.end_time);
@@ -387,7 +399,8 @@ router.post('/slots/bulk', requireAdmin, async (req, res) => {
       }
       const price = parsePriceCents(s.price_cents);
       if (price.error) throw new Error(price.error);
-      await queries.createSlot(s.session_type_id, s.date, s.start_time, s.end_time, s.max_capacity || null, s.notes || null, price.price, false, s.artist ? String(s.artist).trim() : null, parseEdition(s.edition).edition || null);
+      const slotPrice = defaultSlotPrice(typesById.get(parseInt(s.session_type_id)), s.start_time, price.price);
+      await queries.createSlot(s.session_type_id, s.date, s.start_time, s.end_time, s.max_capacity || null, s.notes || null, slotPrice, false, s.artist ? String(s.artist).trim() : null, parseEdition(s.edition).edition || null);
       results.created++;
     } catch (err) {
       results.skipped++;
@@ -421,7 +434,8 @@ router.post('/slots', requireAdmin, async (req, res) => {
       return res.status(409).json({ code: 'OVERLAP', error: `Overlapt met ${overlap.session_name} ${String(overlap.start_time).slice(0, 5)}-${String(overlap.end_time).slice(0, 5)}.` });
   }
 
-  const slot = await queries.createSlot(session_type_id, date, start_time, end_time, max_capacity, notes, priceClean, !!is_private, artist ? String(artist).trim() : null, edition);
+  const createType = is_private ? null : (await queries.getAllSessionTypes()).find(t => t.id === parseInt(session_type_id));
+  const slot = await queries.createSlot(session_type_id, date, start_time, end_time, max_capacity, notes, defaultSlotPrice(createType, start_time, priceClean), !!is_private, artist ? String(artist).trim() : null, edition);
   res.status(201).json({ id: slot.id });
 });
 
