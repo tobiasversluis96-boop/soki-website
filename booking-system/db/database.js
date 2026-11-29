@@ -554,6 +554,21 @@ async function initializeDB() {
   // een betaling die daarna alsnog binnenkomt (SEPA/iDEAL 'processing') wordt
   // volgens datzelfde percentage terugbetaald, niet automatisch 100%
   await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cancel_refund_pct INTEGER');
+  // Reden van een annulering. 'unpaid' = boeking is nooit afgerond (betaling
+  // niet voltooid, vervangen door een nieuwere poging of hold verlopen); dat is
+  // géén echte annulering en telt niet mee in de annuleringscijfers.
+  await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cancel_reason TEXT');
+  // Bestaande data: geannuleerde boekingen die nooit bevestigd of betaald zijn
+  await runOnce('booking_unpaid_backfill_nov2026', async () => {
+    await pool.query(`
+      UPDATE bookings SET cancel_reason = 'unpaid'
+      WHERE status = 'cancelled' AND cancel_reason IS NULL
+        AND cancel_refund_pct IS NULL
+        AND COALESCE(confirmation_sent, FALSE) = FALSE
+        AND COALESCE(checked_in, FALSE) = FALSE
+        AND COALESCE(credits_used, 0) = 0
+        AND (stripe_payment_status IS NULL OR stripe_payment_status LIKE 'requires_%' OR stripe_payment_status = 'canceled')`);
+  });
   // E-mailwijziging van een Google-account (geen wachtwoord om mee te
   // bevestigen): het nieuwe adres gaat pas in na bevestiging met de code die
   // naar dat nieuwe adres is gestuurd
@@ -1114,7 +1129,7 @@ const queries = {
 
   getUserBookings: async (userId) => {
     const { rows } = await pool.query(`
-      SELECT b.id, b.group_size, b.status, b.total_cents, b.credits_used, b.created_at,
+      SELECT b.id, b.group_size, b.status, b.cancel_reason, b.total_cents, b.credits_used, b.created_at,
              b.punch_pass_id, b.paid_cents,
              pp.price_cents AS punch_pass_price_cents,
              ts.date, ts.start_time, ts.end_time, ts.edition,
@@ -1190,6 +1205,7 @@ const queries = {
       JOIN time_slots ts ON ts.id = b.time_slot_id
       JOIN session_types st ON st.id = ts.session_type_id
       WHERE b.user_id = $1
+        AND COALESCE(b.cancel_reason, '') <> 'unpaid'
       ORDER BY ts.date DESC, ts.start_time DESC
     `, [userId]);
     return rows;
@@ -1593,7 +1609,9 @@ const queries = {
     if (filters.from)            { sql += ` AND ts.date >= $${p++}`;  params.push(filters.from); }
     if (filters.to)              { sql += ` AND ts.date <= $${p++}`;  params.push(filters.to); }
     if (filters.session_type_id) { sql += ` AND st.id = $${p++}`;    params.push(filters.session_type_id); }
-    if (filters.status)          { sql += ` AND b.status = $${p++}`; params.push(filters.status); }
+    if (filters.status === 'unpaid')         sql += " AND b.status = 'cancelled' AND b.cancel_reason = 'unpaid'";
+    else if (filters.status === 'cancelled') sql += " AND b.status = 'cancelled' AND COALESCE(b.cancel_reason, '') <> 'unpaid'";
+    else if (filters.status)     { sql += ` AND b.status = $${p++}`; params.push(filters.status); }
     if (filters.recent) {
       sql += ` ORDER BY b.created_at DESC LIMIT $${p++}`;
       params.push(Math.min(parseInt(filters.recent, 10) || 10, 100));
@@ -1665,6 +1683,13 @@ const queries = {
 
   cancelBooking: async (id) => {
     await pool.query("UPDATE bookings SET status = 'cancelled' WHERE id = $1", [id]);
+  },
+
+  // Niet afgeronde boeking laten vervallen (alleen zolang hij nog pending is)
+  abandonBooking: async (id) => {
+    const { rowCount } = await pool.query(
+      "UPDATE bookings SET status = 'cancelled', cancel_reason = 'unpaid' WHERE id = $1 AND status = 'pending'", [id]);
+    return rowCount;
   },
 
   // Annulering atomair claimen: alleen de eerste aanroep krijgt de rij terug
@@ -2484,7 +2509,7 @@ const queries = {
 
   expireStaleHolds: async () => {
     const { rowCount } = await pool.query(`
-      UPDATE bookings SET status = 'cancelled'
+      UPDATE bookings SET status = 'cancelled', cancel_reason = 'unpaid'
       WHERE status = 'pending' AND is_walkin = TRUE
         AND hold_until IS NOT NULL AND hold_until < NOW()
     `);
@@ -2847,7 +2872,7 @@ const queries = {
         GROUP BY week ORDER BY week
       `),
       pool.query("SELECT COALESCE(AVG(group_size),0)::numeric(4,1) AS n FROM bookings WHERE status != 'cancelled'"),
-      pool.query("SELECT COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled, COUNT(*)::int AS total FROM bookings"),
+      pool.query("SELECT COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled, COUNT(*)::int AS total FROM bookings WHERE COALESCE(cancel_reason, '') <> 'unpaid'"),
       pool.query('SELECT COUNT(*)::int AS n FROM users WHERE marketing_opt_in_at IS NOT NULL'),
     ]);
     return {

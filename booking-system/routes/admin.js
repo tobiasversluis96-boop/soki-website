@@ -185,7 +185,7 @@ router.get('/bookings/export.csv', requireStaff('bookings'), async (req, res) =>
     b.group_size,
     (b.total_cents / 100).toFixed(2),
     b.discount_code || '',
-    b.status,
+    b.status === 'cancelled' && b.cancel_reason === 'unpaid' ? 'niet_afgerond' : b.status,
     b.created_at instanceof Date ? b.created_at.toISOString() : b.created_at,
   ].map(csvCell).join(',')).join('\n');
 
@@ -939,6 +939,7 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
         COUNT(*)::int AS total
       FROM bookings b
       WHERE b.created_at >= CURRENT_DATE - INTERVAL '6 months'
+        AND COALESCE(b.cancel_reason, '') <> 'unpaid'
       GROUP BY month
       ORDER BY month
     `),

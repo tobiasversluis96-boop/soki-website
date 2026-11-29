@@ -53,7 +53,7 @@ async function supersedePendingBookings(userId, newBookingId = null) {
         } catch (e2) { /* intent onbekend bij Stripe - boeking kan gewoon weg */ }
       }
     }
-    await queries.cancelBooking(old.id);
+    await queries.abandonBooking(old.id);
   }
 }
 
@@ -297,7 +297,7 @@ router.post('/', requireAuth, async (req, res) => {
     if (giftCard && discountCents > 0) {
       const redeemed = await queries.redeemGiftCard(giftCard.id, discountCents);
       if (!redeemed) {
-        await pool.query("UPDATE bookings SET status = 'cancelled' WHERE id = $1", [booking.id]);
+        await queries.abandonBooking(booking.id);
         return res.status(409).json({ error: 'Het saldo van deze cadeaubon is net gebruikt voor een andere boeking. Probeer opnieuw.' });
       }
       // Vastleggen wat er van de bon af is: zonder dit krijgt een volledig
@@ -310,7 +310,7 @@ router.post('/', requireAuth, async (req, res) => {
     if (milestoneEntry) {
       const redeemed = await queries.redeemMilestoneCode(milestoneEntry.id);
       if (!redeemed) {
-        await pool.query("UPDATE bookings SET status = 'cancelled' WHERE id = $1", [booking.id]);
+        await queries.abandonBooking(booking.id);
         return res.status(409).json({ error: 'Deze code is net al gebruikt. Probeer opnieuw.' });
       }
       await pool.query('UPDATE bookings SET applied_milestone_id = $2 WHERE id = $1', [booking.id, milestoneEntry.id]);
@@ -335,7 +335,7 @@ router.post('/', requireAuth, async (req, res) => {
     // allebei hetzelfde saldo claimen.
     const reserved = await queries.reserveGiftCardOnBooking(booking.id, giftCard.id, discountCents);
     if (!reserved) {
-      await queries.cancelBooking(booking.id);
+      await queries.abandonBooking(booking.id);
       return res.status(409).json({ error: 'Het saldo van deze cadeaubon is net gebruikt voor een andere boeking. Probeer opnieuw.' });
     }
   } else if (milestoneEntry || discountCode) {

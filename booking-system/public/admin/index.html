@@ -211,6 +211,7 @@
     .status-badge--confirmed { background: #E8F5E9; color: #2E7D32; }
     .status-badge--pending   { background: #FFF8E1; color: #F57F17; }
     .status-badge--cancelled { background: #FFEBEE; color: #C62828; }
+    .status-badge--unpaid    { background: #F1EFEC; color: #8A7F76; }
 
     /* ── Slot management ── */
     .section-header {
@@ -766,6 +767,7 @@
                   <option value="pending">In behandeling</option>
                   <option value="confirmed">Bevestigd</option>
                   <option value="cancelled">Geannuleerd</option>
+                  <option value="unpaid">Niet afgerond (niet betaald)</option>
                 </select>
                 <button class="btn btn--outline btn--sm" id="filter-apply">Filter</button>
                 <a id="export-btn" href="#" class="btn btn--outline btn--sm">↓ CSV</a>
@@ -1461,7 +1463,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script src="/admin/admin.js?v=20261125-1"></script>
+<script src="/admin/admin.js?v=20261129-1"></script>
 <script src="/js/pw-toggle.js"></script>
 </body>
 </html>

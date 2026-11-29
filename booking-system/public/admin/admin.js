@@ -59,13 +59,17 @@
     return new Date(y, m - 1, d).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' });
   }
 
-  function statusBadge(status) {
+  // cancel_reason 'unpaid': nooit afgerond (betaling niet voltooid), geen
+  // echte annulering - grijs label zodat het niet als annulering oogt
+  function statusBadge(status, reason) {
     const map = {
       confirmed: ['Bevestigd', 'confirmed'],
       pending:   ['In behandeling', 'pending'],
       cancelled: ['Geannuleerd', 'cancelled'],
+      unpaid:    ['Niet afgerond', 'unpaid'],
     };
-    const [label, cls] = map[status] || ['–', 'pending'];
+    const key = status === 'cancelled' && reason === 'unpaid' ? 'unpaid' : status;
+    const [label, cls] = map[key] || ['–', 'pending'];
     return `<span class="status-badge status-badge--${cls}">${label}</span>`;
   }
 
@@ -245,7 +249,7 @@
           <div style="text-align:right;flex-shrink:0;">
             <div class="rev-amount" style="font-size:13px;font-weight:600;">${formatBookingPayment(b)}</div>
             ${b.discount_code ? `<div style="font-size:11px;color:var(--muted)">🏷️ ${escapeHtml(b.discount_code)}</div>` : ''}
-            ${statusBadge(b.status)}
+            ${statusBadge(b.status, b.cancel_reason)}
           </div>
         </div>
       `).join('');
@@ -598,7 +602,7 @@
         <td>${b.start_time}–${b.end_time}</td>
         <td>${b.group_size}</td>
         <td>${formatBookingPayment(b)}${b.discount_code ? `<div style="font-size:11px;color:var(--muted)">🏷️ ${escapeHtml(b.discount_code)}</div>` : ''}</td>
-        <td>${statusBadge(b.status)}</td>
+        <td>${statusBadge(b.status, b.cancel_reason)}</td>
         <td>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
           ${b.status === 'confirmed' && isAdminUser
@@ -1502,7 +1506,7 @@
       return;
     }
 
-    const statusMap = { confirmed: ['Bevestigd','confirmed'], pending: ['In behandeling','pending'], cancelled: ['Geannuleerd','cancelled'] };
+    const statusMap = { confirmed: ['Bevestigd','confirmed'], pending: ['In behandeling','pending'], cancelled: ['Geannuleerd','cancelled'], unpaid: ['Niet afgerond','unpaid'] };
 
     document.getElementById('customer-modal-bookings').innerHTML = `
       <table style="width:100%;border-collapse:collapse;font-size:13px">
@@ -1518,7 +1522,7 @@
         </thead>
         <tbody>
           ${bookings.map(b => {
-            const [label, cls] = statusMap[b.status] || ['–', 'pending'];
+            const [label, cls] = statusMap[b.status === 'cancelled' && b.cancel_reason === 'unpaid' ? 'unpaid' : b.status] || ['–', 'pending'];
             return `<tr>
               <td style="padding:10px 10px;border-bottom:1px solid var(--border)">${escapeHtml(b.session_name)}</td>
               <td style="padding:10px 10px;border-bottom:1px solid var(--border)">${formatDate(b.date)}</td>

@@ -670,7 +670,7 @@ setInterval(async () => {
         }
       }
       const { rowCount } = await getPool().query(
-        "UPDATE bookings SET status = 'cancelled' WHERE id = $1 AND status = 'pending'", [b.id]);
+        "UPDATE bookings SET status = 'cancelled', cancel_reason = 'unpaid' WHERE id = $1 AND status = 'pending'", [b.id]);
       cleaned += rowCount;
     }
     if (cleaned > 0) console.log(`✓ Cleaned up ${cleaned} expired pending booking(s)`);
