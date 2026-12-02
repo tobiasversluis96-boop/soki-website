@@ -424,6 +424,9 @@ p {
   flex-direction: column;
   gap: 0;
   z-index: 99;
+  max-height: calc(100dvh - var(--nav-height));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .nav__mobile.open {
