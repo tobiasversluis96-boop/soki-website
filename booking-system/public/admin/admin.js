@@ -842,13 +842,87 @@
   document.getElementById('slot-filter-apply').addEventListener('click', loadSlots);
 
   // ─── Session types ────────────────────────────────────────────────────────
-  async function loadSessionTypes() {
-    sessionTypes = await api('/session-types');
-    const sel = document.getElementById('slot-session-type');
-    sel.innerHTML = sessionTypes.map(t =>
-      `<option value="${t.id}">${escapeHtml(t.name)}</option>`
+  function typeOptions() {
+    return sessionTypes.map(t =>
+      `<option value="${t.id}">${escapeHtml(t.name)}${t.is_custom && t.is_active === false ? ' (inactief)' : ''}</option>`
     ).join('');
   }
+
+  async function loadSessionTypes() {
+    sessionTypes = await api('/session-types');
+    document.getElementById('slot-session-type').innerHTML = typeOptions();
+    renderCustomTypes();
+  }
+
+  // ─── Custom sessietypes (bijv. massages) ──────────────────────────────────
+  function renderCustomTypes() {
+    const body = document.getElementById('custom-types-body');
+    const custom = sessionTypes.filter(t => t.is_custom);
+    if (!custom.length) {
+      body.innerHTML = '<tr><td colspan="7" style="color:var(--muted);font-size:13px">Nog geen custom types. Klik op "+ Custom type" om er een te maken.</td></tr>';
+      return;
+    }
+    body.innerHTML = custom.map(t => `
+      <tr>
+        <td><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${escapeHtml(t.color || '#8C5A44')};margin-right:6px"></span><strong>${escapeHtml(t.name)}</strong>
+          ${t.description_nl || t.description ? `<div style="font-size:12px;color:var(--muted);max-width:340px">${escapeHtml(t.description_nl || t.description)}</div>` : ''}</td>
+        <td>${t.duration_min} min</td>
+        <td>${t.external_url ? '-' : '€' + (t.price_cents / 100).toFixed(2).replace('.', ',')}</td>
+        <td>${t.external_url ? '-' : t.max_capacity}</td>
+        <td>${t.external_url ? `<a href="${escapeHtml(t.external_url)}" target="_blank" rel="noopener">Externe link ↗</a>` : 'Bij SOKI'}</td>
+        <td>${t.is_active === false ? '<span style="color:var(--muted)">Inactief</span>' : 'Actief'}</td>
+        <td><button class="btn btn--outline btn--sm" data-edit-type="${t.id}">Bewerken</button></td>
+      </tr>`).join('');
+    body.querySelectorAll('[data-edit-type]').forEach(b =>
+      b.addEventListener('click', () => openTypeModal(sessionTypes.find(t => t.id === +b.dataset.editType))));
+  }
+
+  function openTypeModal(type) {
+    const f = (id) => document.getElementById(id);
+    f('type-modal-title').textContent = type ? 'Custom type bewerken' : 'Custom type toevoegen';
+    f('type-id').value       = type ? type.id : '';
+    f('type-name').value     = type ? type.name : '';
+    f('type-desc-nl').value  = type ? (type.description_nl || '') : '';
+    f('type-desc-en').value  = type ? (type.description || '') : '';
+    f('type-duration').value = type ? type.duration_min : 60;
+    f('type-price').value    = type ? (type.price_cents / 100) : 0;
+    f('type-capacity').value = type ? type.max_capacity : 1;
+    f('type-url').value      = type ? (type.external_url || '') : '';
+    f('type-color').value    = type && /^#[0-9a-f]{6}$/i.test(type.color || '') ? type.color : '#8C5A44';
+    f('type-active').checked = type ? type.is_active !== false : true;
+    f('type-error').textContent = '';
+    f('type-modal').classList.add('open');
+    f('type-name').focus();
+  }
+
+  document.getElementById('add-type-btn').addEventListener('click', () => openTypeModal(null));
+  document.getElementById('type-modal-cancel').addEventListener('click', () =>
+    document.getElementById('type-modal').classList.remove('open'));
+  document.getElementById('type-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = (id) => document.getElementById(id);
+    const id = f('type-id').value;
+    const descNl = f('type-desc-nl').value.trim();
+    const payload = {
+      name:           f('type-name').value.trim(),
+      description_nl: descNl,
+      description:    f('type-desc-en').value.trim(),
+      duration_min:   parseInt(f('type-duration').value),
+      price_cents:    Math.round(parseFloat(f('type-price').value || '0') * 100),
+      max_capacity:   parseInt(f('type-capacity').value),
+      external_url:   f('type-url').value.trim(),
+      color:          f('type-color').value,
+      is_active:      f('type-active').checked,
+    };
+    f('type-modal-save').disabled = true;
+    let res;
+    try { res = await api(id ? `/session-types/${id}` : '/session-types', { method: id ? 'PUT' : 'POST', body: JSON.stringify(payload) }); }
+    catch (err) { res = null; }
+    f('type-modal-save').disabled = false;
+    if (!res || res.error) { f('type-error').textContent = (res && res.error) || 'Opslaan mislukt.'; return; }
+    f('type-modal').classList.remove('open');
+    await loadSessionTypes();
+  });
 
   // ─── Slot modal ───────────────────────────────────────────────────────────
   document.getElementById('add-slot-btn').addEventListener('click', () => openSlotModal());
@@ -1623,7 +1697,7 @@
 
   function loadGenerate() {
     const sel = document.getElementById('gen-session-type');
-    sel.innerHTML = sessionTypes.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join('');
+    sel.innerHTML = typeOptions();
     // Default date range: tomorrow → 8 weeks from now
     document.getElementById('gen-from').value = nlDateStr(1);
     document.getElementById('gen-to').value   = nlDateStr(56);

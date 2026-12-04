@@ -33,6 +33,7 @@ router.post('/:slotId', requireAuth, async (req, res) => {
   if (!slot)             return res.status(404).json({ error: 'Slot not found' });
   if (slot.is_cancelled) return res.status(400).json({ error: 'Slot is cancelled' });
   if (slot.is_private)   return res.status(400).json({ error: 'Voor privéverhuur is geen wachtlijst beschikbaar.' });
+  if (slot.external_url) return res.status(400).json({ error: 'Deze sessie boek je via de website van de aanbieder.' });
 
   const capacity  = slot.max_capacity || slot.type_capacity;
   const spotsLeft = capacity - slot.booked;

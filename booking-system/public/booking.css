@@ -156,6 +156,10 @@
   margin-top: 2px;
 }
 
+/* Custom type (bijv. massage): korte omschrijving en externe link */
+.slot-item__desc { max-width: 46ch; line-height: 1.45; margin-top: 4px; }
+a.slot-item--external { color: inherit; text-decoration: none; }
+
 /* ─── Calendar ──────────────────────────────────────────────────────────────── */
 
 .booking-calendar {

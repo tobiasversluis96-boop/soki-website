@@ -55,6 +55,7 @@ function sessionLabel(booking) {
 }
 
 async function sendBookingConfirmation(booking) {
+  if (booking.is_custom) return sendCustomBookingEmail(booking, 'confirmation');
   await send(
     pickTemplate(process.env.BREVO_TEMPLATE_CONFIRMATION, process.env.BREVO_TEMPLATE_CONFIRMATION_AMBIENT, booking),
     booking.customer_email,
@@ -81,6 +82,7 @@ async function sendBookingConfirmation(booking) {
 }
 
 async function sendReminderEmail(booking) {
+  if (booking.is_custom) return sendCustomBookingEmail(booking, 'reminder');
   await send(
     pickTemplate(process.env.BREVO_TEMPLATE_REMINDER, process.env.BREVO_TEMPLATE_REMINDER_AMBIENT, booking),
     booking.customer_email,
@@ -541,6 +543,49 @@ async function sendBookingCancelledEmail(booking, { refunded = false, refundedCe
 
 // Boeking door SOKI verzet naar een ander tijdslot (in overleg met de klant).
 // Kant-en-klare HTML, geen Brevo-template nodig.
+// Custom sessietypes (bijv. massage): eigen bevestigings- en remindermail als
+// inline HTML, zonder de sauna-instructies uit de Brevo-templates.
+async function sendCustomBookingEmail(booking, kind) {
+  const [y, m, d] = String(booking.date).slice(0, 10).split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  const dateNl = dt.toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const dateEn = dt.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const base = process.env.BASE_URL || 'https://www.sokisocialsauna.nl';
+  const ticketUrl = `${base}/ticket?bid=${booking.id}&sig=${generateCheckinSig(booking.id)}`;
+  const name = escapeHtml(sessionLabel(booking));
+  const descNl = booking.type_description_nl || booking.type_description || '';
+  const descEn = booking.type_description || '';
+  const reminder = kind === 'reminder';
+  const total = Number(booking.total_cents) || 0;
+  await getClient().transactionalEmails.sendTransacEmail({
+    to: [{ email: booking.customer_email, name: booking.customer_name }],
+    sender: {
+      email: process.env.EMAIL_FROM,
+      name:  process.env.EMAIL_FROM_NAME || 'SOKI Social Sauna',
+    },
+    subject: reminder
+      ? `Morgen: ${sessionLabel(booking)} bij SOKI / Tomorrow: ${sessionLabel(booking)} at SOKI`
+      : `Bevestiging: ${sessionLabel(booking)} op ${dateNl} / Confirmation`,
+    htmlContent: emailLayout(reminder ? 'Tot morgen!' : 'Je boeking is bevestigd!', `
+        <p style="margin:0 0 16px;">Hoi ${escapeHtml(booking.customer_name)},</p>
+        <p style="margin:0 0 16px;">${reminder ? 'Een herinnering: morgen ben je bij SOKI voor het volgende.' : 'Je boeking bij SOKI staat. We kijken ernaar uit je te zien!'}<br>
+           <span style="color:${EMAIL_MUTED};">${reminder ? 'A quick reminder: tomorrow you\'re at SOKI for the following.' : 'Your booking at SOKI is confirmed. We look forward to seeing you!'}</span></p>
+        <div style="background-color:#f2c299;padding:20px 24px;border-radius:4px;margin:0 0 20px;">
+          <strong style="font-size:18px;">${name}</strong><br>
+          ${dateNl} &middot; ${booking.start_time}&ndash;${booking.end_time}<br>
+          <span style="color:#6b3a24;">${dateEn}</span><br>
+          Aantal personen / Group size: ${booking.group_size}<br>
+          ${reminder ? '' : `Totaal / Total: &euro;${(total / 100).toFixed(2)}<br>`}
+          <span style="font-size:13px;">Boekingsnummer / Booking no.: #${booking.id}</span>
+        </div>
+        ${descNl ? `<p style="margin:0 0 16px;">${escapeHtml(descNl)}${descEn && descEn !== descNl ? `<br><span style="color:${EMAIL_MUTED};">${escapeHtml(descEn)}</span>` : ''}</p>` : ''}
+        <p style="margin:0 0 16px;">Kom een paar minuten voor de starttijd en laat je ticket zien bij binnenkomst.<br>
+           <span style="color:${EMAIL_MUTED};">Please arrive a few minutes early and show your ticket when you arrive.</span></p>
+        ${emailButton(ticketUrl, 'Bekijk je ticket / View your ticket')}
+        <p style="margin:0;color:${EMAIL_MUTED};font-size:13px;">Vragen? Antwoord op deze mail. / Questions? Just reply to this email.</p>`),
+  });
+}
+
 async function sendBookingMovedEmail(booking, oldBooking) {
   const fmt = (date, locale) => {
     const [y, m, d] = String(date).slice(0, 10).split('-').map(Number);

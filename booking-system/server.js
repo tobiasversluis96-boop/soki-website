@@ -236,6 +236,10 @@ app.get('/api/upcoming-slots', async (req, res) => {
            st.duration_min AS duration_min,
            st.id           AS type_id,
            st.max_capacity AS type_capacity,
+           st.is_custom,
+           CASE WHEN st.is_custom THEN st.description    END AS type_description,
+           CASE WHEN st.is_custom THEN st.description_nl END AS type_description_nl,
+           CASE WHEN st.is_custom THEN st.external_url   END AS external_url,
            COALESCE(SUM(CASE WHEN b.status != 'cancelled' AND (b.hold_until IS NULL OR b.hold_until > NOW()) THEN b.group_size ELSE 0 END), 0)::int AS booked
     FROM time_slots ts
     JOIN session_types st ON st.id = ts.session_type_id
@@ -285,6 +289,8 @@ app.get('/api/slots/:id', async (req, res) => {
     artist:          slot.artist || null,
     edition:         slot.edition || null,
     is_special:      special.isSpecial(slot),
+    is_custom:       special.isCustom(slot),
+    external_url:    slot.is_custom ? (slot.external_url || null) : null,
     is_private:      slot.is_private,
     is_cancelled:    slot.is_cancelled,
     capacity,

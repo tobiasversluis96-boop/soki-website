@@ -334,7 +334,11 @@
                 else if (spotsLeft <= 5)  spotsHtml = '<span class="spots-badge">' + spotsLeft + STR.spotsMany + '</span>';
                 else                      spotsHtml = '';
 
-                var actionHtml = spotsLeft > 0
+                // Custom type met externe link (bijv. massage): boeken bij de aanbieder
+                if (s.external_url) spotsHtml = '';
+                var actionHtml = s.external_url
+                  ? '<a href="' + escText(s.external_url) + '" target="_blank" rel="noopener" class="btn btn--outline">' + (lang === 'nl' ? 'Info & boeken' : 'Info & booking') + ' ↗</a>'
+                  : spotsLeft > 0
                   ? '<a href="/booking?slot=' + s.id + '" class="btn btn--outline">' + STR.book + '</a>'
                   : '<span class="btn btn--outline" style="opacity:.45;cursor:default;">' + STR.fullBtn + '</span>';
 
@@ -474,7 +478,7 @@
     </div>
   </footer>
 
-  <script src="translations.js?v=20261129-2"></script>
-  <script src="main.js?v=20261024-1"></script>
+  <script src="translations.js?v=20261204-1"></script>
+  <script src="main.js?v=20261204-1"></script>
 </body>
 </html>

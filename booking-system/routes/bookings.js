@@ -11,7 +11,7 @@ const { sendBookingConfirmation, sendSelfCancelledEmail } = require('../utils/em
 const { promoteWaitlist } = require('../utils/waitlist-promote');
 const { refundBookingCharge, cancelOpenIntent } = require('../utils/refunds');
 const nlTime = require('../utils/nl-time');
-const { isSpecial } = require('../utils/special');
+const { isSpecial, isCustom, noCredits } = require('../utils/special');
 
 const router = express.Router();
 
@@ -29,6 +29,7 @@ function publicSlot(slot) {
     artist:          slot.artist,
     edition:         slot.edition || null,
     is_special:      isSpecial(slot),
+    is_custom:       isCustom(slot),
     is_private:      slot.is_private,
     capacity,
     spots_left:      capacity - slot.booked,
@@ -67,6 +68,9 @@ router.post('/', requireAuth, async (req, res) => {
   const slot = await queries.getSlotById(slot_id);
   if (!slot)             return res.status(404).json({ error: 'Slot not found' });
   if (slot.is_cancelled) return res.status(400).json({ error: 'This slot has been cancelled' });
+  // Custom type met externe link: boeken gaat via die website, niet bij SOKI
+  if (slot.external_url)
+    return res.status(400).json({ error: 'Deze sessie boek je via de website van de aanbieder. / Book this session via the provider\'s website.', code: 'EXTERNAL', url: slot.external_url });
 
   // date/start_time zijn VARCHAR; vergelijk in NL-tijd (server draait in UTC)
   const nowNL = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Amsterdam' });
@@ -187,7 +191,7 @@ router.post('/', requireAuth, async (req, res) => {
   // worden in confirm-member geweigerd zolang er een addon op de boeking staat.
   const KANTINE_ADDON_CENTS = isHuurder ? 1000 : 1200;
   let kantineCents = 0;
-  if (kantine_addon === true && !isFree && !slot.is_private && slot.price_cents > 0)
+  if (kantine_addon === true && !isFree && !slot.is_private && !isCustom(slot) && slot.price_cents > 0)
     kantineCents = KANTINE_ADDON_CENTS * group_size;
 
   if (!isFree && promo_code) {
@@ -524,8 +528,8 @@ router.post('/:id/confirm-member', requireAuth, async (req, res) => {
   if (!slot) return res.status(404).json({ error: 'Slot not found' });
   if (slot.is_private)
     return res.status(400).json({ error: 'Privéverhuur kan niet met membershipcredits worden geboekt.' });
-  if (isSpecial(slot))
-    return res.status(400).json({ error: 'Specials vallen buiten het membership en de strippenkaart. / Specials are not covered by memberships or punch passes.', code: 'SPECIAL_NO_CREDITS' });
+  if (noCredits(slot))
+    return res.status(400).json({ error: 'Deze sessie valt buiten het membership en de strippenkaart. / This session is not covered by memberships or punch passes.', code: 'SPECIAL_NO_CREDITS' });
   if (await queries.hasCreditsBookingForSlot(req.user.userId, booking.time_slot_id))
     return res.status(400).json({ error: 'Je hebt deze sessie al met je membership of strippenkaart geboekt. Credits gelden alleen voor je eigen plek - extra personen boeken via de gewone betaling.' });
   // Unlimited membership = 0 credits

@@ -11,7 +11,7 @@ const { queries } = require('../db/database');
 const { sendBookingConfirmation, sendBookingCancelledEmail, sendBookingMovedEmail } = require('../utils/email');
 const { promoteWaitlist } = require('../utils/waitlist-promote');
 const { refundBookingCharge, cancelOpenIntent } = require('../utils/refunds');
-const { isSpecial } = require('../utils/special');
+const { isSpecial, isCustom, noCredits } = require('../utils/special');
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'dev_secret_change_me';
@@ -281,9 +281,9 @@ router.patch('/bookings/:id/move', requireAdmin, async (req, res) => {
     return res.status(400).json({ error: 'Dit slot is al begonnen of voorbij.' });
   if (slot.is_private && !force)
     return res.status(409).json({ code: 'PRIVATE', error: 'Dit is een privéslot. Weet je zeker dat deze boeking erin moet?' });
-  // Credits gelden niet voor specials (zelfde regel als bij boeken)
-  if (Number(booking.credits_used) > 0 && isSpecial(slot))
-    return res.status(400).json({ error: 'Deze boeking is (deels) met credits betaald en kan niet naar een special: specials vallen buiten het membership en de strippenkaart.' });
+  // Credits gelden niet voor specials en custom types (zelfde regel als bij boeken)
+  if (Number(booking.credits_used) > 0 && noCredits(slot))
+    return res.status(400).json({ error: 'Deze boeking is (deels) met credits betaald en kan niet naar een special of custom sessie: die vallen buiten het membership en de strippenkaart.' });
 
   let moved;
   try {
@@ -391,7 +391,9 @@ router.post('/slots/bulk', requireAdmin, async (req, res) => {
   const typesById = new Map((await queries.getAllSessionTypes()).map(t => [t.id, t]));
   for (const s of slots) {
     try {
-      const overlap = await queries.findOverlappingSlot(s.date, s.start_time, s.end_time);
+      // Custom types (bijv. massage) lopen naast de sauna: geen overlapcheck
+      const overlap = isCustom(typesById.get(parseInt(s.session_type_id))) ? null
+        : await queries.findOverlappingSlot(s.date, s.start_time, s.end_time);
       if (overlap) {
         results.skipped++;
         results.conflicts.push(`${s.date}: overlapt met ${overlap.session_name} ${String(overlap.start_time).slice(0, 5)}-${String(overlap.end_time).slice(0, 5)}`);
@@ -428,13 +430,13 @@ router.post('/slots', requireAdmin, async (req, res) => {
   // Zelfde overlapcheck als /slots/bulk: er is maar één sauna. Met
   // allow_overlap kan de admin bewust doorzetten (bijv. een publiek slot
   // naast een privéboeking op dezelfde tijd openzetten).
-  if (req.body.allow_overlap !== true) {
+  const createType = is_private ? null : (await queries.getAllSessionTypes()).find(t => t.id === parseInt(session_type_id));
+  if (req.body.allow_overlap !== true && !isCustom(createType)) {
     const overlap = await queries.findOverlappingSlot(date, start_time, end_time);
     if (overlap)
       return res.status(409).json({ code: 'OVERLAP', error: `Overlapt met ${overlap.session_name} ${String(overlap.start_time).slice(0, 5)}-${String(overlap.end_time).slice(0, 5)}.` });
   }
 
-  const createType = is_private ? null : (await queries.getAllSessionTypes()).find(t => t.id === parseInt(session_type_id));
   const slot = await queries.createSlot(session_type_id, date, start_time, end_time, max_capacity, notes, defaultSlotPrice(createType, start_time, priceClean), !!is_private, artist ? String(artist).trim() : null, edition);
   res.status(201).json({ id: slot.id });
 });
@@ -463,8 +465,9 @@ router.put('/slots/:id', requireAdmin, async (req, res) => {
   if (specialError) return res.status(400).json({ error: specialError });
 
   // Zelfde overlapcheck als /slots/bulk (het slot zelf telt niet mee);
-  // allow_overlap laat de admin bewust doorzetten
-  if (req.body.allow_overlap !== true) {
+  // allow_overlap laat de admin bewust doorzetten. Custom types: geen check.
+  const editType = (await queries.getAllSessionTypes()).find(t => t.id === parseInt(session_type_id || existingSlot.session_type_id));
+  if (req.body.allow_overlap !== true && !(isCustom(editType) && !is_private)) {
     const overlap = await queries.findOverlappingSlot(date, start_time, end_time, parseInt(req.params.id));
     if (overlap)
       return res.status(409).json({ code: 'OVERLAP', error: `Overlapt met ${overlap.session_name} ${String(overlap.start_time).slice(0, 5)}-${String(overlap.end_time).slice(0, 5)}.` });
@@ -553,6 +556,54 @@ router.delete('/slots/:id', requireAdmin, async (req, res) => {
 router.get('/session-types', requireStaff(null), async (req, res) => {
   const types = await queries.getAllSessionTypes();
   res.json(types);
+});
+
+// Custom sessietypes (bijv. massages): naam, korte tekst (NL/EN), duur, prijs,
+// capaciteit, kleur en optioneel een externe link. Namen die aan bestaande
+// logica hangen (Special, Ambient, Aufguss) zijn niet toegestaan.
+const RESERVED_TYPE_NAME = /^special$|ambient|aufguss|opgieting/i;
+async function parseCustomType(body, existingId = null) {
+  const str = (v) => String(v == null ? '' : v).trim();
+  const name = str(body.name);
+  if (!name) return { error: 'Geef het een naam (bijv. "Massage").' };
+  if (name.length > 60) return { error: 'Naam is te lang (max 60 tekens).' };
+  if (RESERVED_TYPE_NAME.test(name)) return { error: 'Deze naam is gereserveerd voor een bestaand sessietype. Kies een andere naam.' };
+  const clash = (await queries.getAllSessionTypes()).find(t => t.id !== existingId && t.name.trim().toLowerCase() === name.toLowerCase());
+  if (clash) return { error: `Er bestaat al een sessietype "${clash.name}".` };
+  const description = str(body.description), description_nl = str(body.description_nl);
+  if (description.length > 400 || description_nl.length > 400) return { error: 'Omschrijving is te lang (max 400 tekens).' };
+  const duration = parseInt(body.duration_min);
+  if (!(duration >= 5 && duration <= 600)) return { error: 'Duur moet tussen 5 en 600 minuten liggen.' };
+  const price = Math.round(Number(body.price_cents));
+  if (!Number.isFinite(price) || price < 0 || price > 100000) return { error: 'Vul een geldige prijs in (0 of meer).' };
+  const cap = parseInt(body.max_capacity);
+  if (!(cap >= 1 && cap <= 50)) return { error: 'Aantal plekken moet tussen 1 en 50 liggen.' };
+  const color = /^#[0-9a-f]{6}$/i.test(str(body.color)) ? str(body.color) : '#8C5A44';
+  const url = str(body.external_url);
+  if (url && (!/^https?:\/\/[^\s]+$/i.test(url) || url.length > 500)) return { error: 'De link moet beginnen met https:// (max 500 tekens).' };
+  return { type: {
+    name, description: description || null, description_nl: description_nl || null,
+    duration_min: duration, price_cents: price, max_capacity: cap, color,
+    is_active: body.is_active !== false, external_url: url || null,
+  } };
+}
+
+router.post('/session-types', requireAdmin, async (req, res) => {
+  const { type, error } = await parseCustomType(req.body);
+  if (error) return res.status(400).json({ error });
+  const created = await queries.createCustomSessionType(type);
+  queries.auditLog({ ...actorOf(req), action: 'session_type_created', target: `session_type:${created.id}`, detail: created.name, ip: req.ip });
+  res.status(201).json(created);
+});
+
+router.put('/session-types/:id', requireAdmin, async (req, res) => {
+  const id = parseInt(req.params.id);
+  const { type, error } = await parseCustomType(req.body, id);
+  if (error) return res.status(400).json({ error });
+  const updated = await queries.updateCustomSessionType(id, type);
+  if (!updated) return res.status(404).json({ error: 'Alleen custom sessietypes kunnen hier worden aangepast.' });
+  queries.auditLog({ ...actorOf(req), action: 'session_type_updated', target: `session_type:${id}`, detail: updated.name, ip: req.ip });
+  res.json(updated);
 });
 
 // ─── Analytics ────────────────────────────────────────────────────────────────

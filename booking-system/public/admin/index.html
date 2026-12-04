@@ -802,6 +802,25 @@
             <h3>Tijdslots beheer</h3>
             <button class="btn btn--primary btn--sm" id="add-slot-btn">+ Slot toevoegen</button>
           </div>
+          <div class="table-card" style="margin-bottom:20px">
+            <div class="table-card__header">
+              <div>
+                <strong>Custom sessietypes</strong>
+                <div style="font-size:12px;color:var(--muted);margin-top:2px">Bijv. massages. Na aanmaken kies je het type gewoon bij "+ Slot toevoegen" of in de generator.</div>
+              </div>
+              <button class="btn btn--outline btn--sm" id="add-type-btn">+ Custom type</button>
+            </div>
+            <div style="overflow-x:auto">
+              <table>
+                <thead>
+                  <tr><th>Naam</th><th>Duur</th><th>Prijs p.p.</th><th>Plekken</th><th>Boeken</th><th>Status</th><th></th></tr>
+                </thead>
+                <tbody id="custom-types-body">
+                  <tr><td colspan="7" class="loading">Laden…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
           <div class="table-card">
             <div class="table-card__header">
               <div class="table-filters">
@@ -1363,6 +1382,64 @@
   </div>
 </div>
 
+<!-- ── Custom sessietype ─────────────────────────────────────────────────── -->
+<div class="modal-overlay" id="type-modal">
+  <div class="modal" style="max-width:560px">
+    <h3 id="type-modal-title">Custom type toevoegen</h3>
+    <form id="type-form">
+      <input type="hidden" id="type-id">
+      <div class="form-group">
+        <label class="form-label" for="type-name">Naam (zichtbaar voor gasten)</label>
+        <input class="form-input" type="text" id="type-name" maxlength="60" placeholder="bijv. Massage" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="type-desc-nl">Korte tekst - Nederlands</label>
+        <textarea class="form-input" id="type-desc-nl" maxlength="400" rows="2" placeholder="bijv. Ontspannende massage van 45 minuten door onze masseur."></textarea>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="type-desc-en">Korte tekst - Engels (leeg = Nederlandse tekst)</label>
+        <textarea class="form-input" id="type-desc-en" maxlength="400" rows="2" placeholder="e.g. A relaxing 45-minute massage by our massage therapist."></textarea>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
+        <div class="form-group">
+          <label class="form-label" for="type-duration">Duur (min)</label>
+          <input class="form-input" type="number" id="type-duration" min="5" max="600" value="60" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="type-price">Prijs p.p. (€)</label>
+          <input class="form-input" type="number" id="type-price" min="0" step="0.01" value="0" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="type-capacity">Plekken per slot</label>
+          <input class="form-input" type="number" id="type-capacity" min="1" max="50" value="1" required>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="type-url">Externe link (optioneel)</label>
+        <input class="form-input" type="url" id="type-url" maxlength="500" placeholder="https://...">
+        <div style="font-size:12px;color:var(--muted);margin-top:4px">Ingevuld: een klik op deze sessie opent die website en gasten boeken en betalen daar. Leeg: gasten boeken en betalen gewoon bij SOKI.</div>
+      </div>
+      <div style="display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center;margin-bottom:12px">
+        <div class="form-group" style="margin:0">
+          <label class="form-label" for="type-color">Kleur</label>
+          <input type="color" id="type-color" value="#8C5A44" style="width:56px;height:34px;border:none;background:none;padding:0;cursor:pointer">
+        </div>
+        <label style="display:flex;gap:8px;align-items:center;font-size:14px;cursor:pointer;margin-top:18px">
+          <input type="checkbox" id="type-active" checked style="width:auto"> Actief (kiesbaar bij nieuwe slots)
+        </label>
+      </div>
+      <div style="background:#FFF8E1;border:1px solid #E8C96A;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:12px;color:#7A5A00;line-height:1.5">
+        Custom types lopen naast de sauna (geen overlapcheck), tellen niet als bezoek, vallen buiten membership en strippenkaart en krijgen geen Community Rate of Kantine combi.
+      </div>
+      <div class="form-error" id="type-error"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn--outline" id="type-modal-cancel">Annuleren</button>
+        <button type="submit" class="btn btn--primary" id="type-modal-save">Opslaan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- ── Confirm modal ──────────────────────────────────────────────────────── -->
 <div class="modal-overlay" id="confirm-modal">
   <div class="modal">
@@ -1463,7 +1540,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script src="/admin/admin.js?v=20261129-2"></script>
+<script src="/admin/admin.js?v=20261204-1"></script>
 <script src="/js/pw-toggle.js"></script>
 </body>
 </html>

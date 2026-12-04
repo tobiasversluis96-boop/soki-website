@@ -566,6 +566,7 @@ var SOKI_I18N = {
     /* --- Booking JS --- */
     'booking.slot.with':      'with',
     'booking.slot.full':      'Full',
+    'booking.slot.external':  'Info & booking',
     'booking.slot.waitlist':  'Waitlist',
     'booking.waitlist.login': 'Please log in first to join the waitlist.',
     'booking.waitlist.pay':   'Pay & join waitlist',
@@ -1242,6 +1243,7 @@ var SOKI_I18N = {
     /* --- Booking JS --- */
     'booking.slot.with':      'met',
     'booking.slot.full':      'Volgeboekt',
+    'booking.slot.external':  'Info & boeken',
     'booking.slot.waitlist':  'Wachtlijst',
     'booking.waitlist.login': 'Log eerst in om je op de wachtlijst te zetten.',
     'booking.waitlist.pay':   'Betalen & inschrijven',

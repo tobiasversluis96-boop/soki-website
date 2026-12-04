@@ -84,7 +84,7 @@
 
   // Combi-deal Kantine geldt alleen bij betaalde losse sessies
   function kantineApplies() {
-    if (!state.slot || state.slot.is_private) return false;
+    if (!state.slot || state.slot.is_private || state.slot.is_custom) return false;
     var perPerson = (state.slot.price_cents !== undefined && state.slot.price_cents !== null) ? state.slot.price_cents : (state.sessionType ? state.sessionType.price_cents : 0);
     return perPerson > 0;
   }
@@ -399,6 +399,13 @@
         : '';
     }
 
+    // Custom type (bijv. massage): korte omschrijving uit het admin panel
+    function descriptionLine(s) {
+      var nl = (typeof SOKI_LANG !== 'undefined' && SOKI_LANG === 'nl');
+      var txt = nl ? (s.type_description_nl || s.type_description) : (s.type_description || s.type_description_nl);
+      return txt ? '<div class="slot-item__info slot-item__desc">' + esc(txt) + '</div>' : '';
+    }
+
     function buddyLine(s) {
       var names = state.buddySlots[s.id];
       if (!names || !names.length) return '';
@@ -410,7 +417,8 @@
     listEl.innerHTML = available.map(function (s) {
       var spotsLeft  = s.spots_left;
       var spotsHtml  = '';
-      if (spotsLeft <= 5) {
+      // Custom type met één plek per slot (bijv. massage): geen "laatste plek"-melding
+      if (spotsLeft <= 5 && !(s.is_custom && s.capacity <= 1)) {
         var spotsClass = spotsLeft > 1 ? 'spots--orange' : 'spots--red';
         var spotsLabel = spotsLeft === 1 ? t('booking.spots.last') : spotsLeft + ' ' + t('booking.spots.left');
         spotsHtml = '<div class="slot-item__info ' + spotsClass + '">' + spotsLabel + '</div>';
@@ -421,12 +429,24 @@
       var communityLine = s.community_available
         ? '<div class="slot-item__info" style="color:#2E7D32;font-weight:600;">' + t('booking.community.badge').replace('{p}', eur(s.community_price_cents)) + '</div>'
         : '';
+      // Externe link: klik opent de website van de aanbieder, geen boeking bij SOKI
+      if (s.external_url) {
+        return '<a class="slot-item slot-item--external" href="' + esc(s.external_url) + '" target="_blank" rel="noopener">' +
+          '<div>' +
+            typeLine(s) +
+            '<div class="slot-item__time">' + s.start_time + ' – ' + s.end_time + '</div>' +
+            descriptionLine(s) +
+          '</div>' +
+          '<div><span class="spots-badge">' + t('booking.slot.external') + ' ↗</span></div>' +
+        '</a>';
+      }
       return '<div class="slot-item" data-slot-id="' + s.id + '">' +
         '<div>' +
           typeLine(s) +
           '<div class="slot-item__time">' + s.start_time + ' – ' + s.end_time + '</div>' +
           editionLine(s) +
           artistLine +
+          descriptionLine(s) +
           ambientLine(s) +
           buddyLine(s) +
           spotsHtml +
@@ -444,6 +464,7 @@
           '<div class="slot-item__time">' + s.start_time + ' – ' + s.end_time + '</div>' +
           editionLine(s) +
           artistLine +
+          descriptionLine(s) +
           ambientLine(s) +
           buddyLine(s) +
           '<div class="slot-item__info spots--red">' + t('booking.slot.full') + '</div>' +
@@ -454,7 +475,7 @@
       '</div>';
     }).join('');
 
-    listEl.querySelectorAll('.slot-item:not(.slot-item--full)').forEach(function (el) {
+    listEl.querySelectorAll('.slot-item:not(.slot-item--full):not(.slot-item--external)').forEach(function (el) {
       el.addEventListener('click', function () {
         listEl.querySelectorAll('.slot-item').forEach(function (c) { c.classList.remove('selected'); });
         el.classList.add('selected');
@@ -893,7 +914,7 @@
     // totaalprijs; niet bij Community Rate: dat is al het laagste tarief en
     // niet combineerbaar met credits; niet bij specials: die vallen buiten
     // membership en strippenkaart)
-    var isSpecialSlot = !!(state.slot && state.slot.is_special) || /^special$/i.test(state.sessionType && state.sessionType.name || '');
+    var isSpecialSlot = !!(state.slot && (state.slot.is_special || state.slot.is_custom)) || !!(state.sessionType && state.sessionType.is_custom) || /^special$/i.test(state.sessionType && state.sessionType.name || '');
     if (state.token && !communityActive() && !(state.slot && state.slot.is_private) && !isSpecialSlot) {
       fetch('/api/subscriptions/credit-cost', {
         method: 'POST',

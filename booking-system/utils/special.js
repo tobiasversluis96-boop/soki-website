@@ -20,6 +20,17 @@ function isSpecial(row) {
   return isSpecialName(row.session_name !== undefined ? row.session_name : row.name);
 }
 
+// Custom sessietype (bijv. massage), aangemaakt in het admin panel. Werkt met
+// slot-, boeking- en sessietype-rijen zolang is_custom is meegeselecteerd.
+function isCustom(row) {
+  return !!(row && row.is_custom);
+}
+
+// Valt buiten membership, Unlimited en strippenkaart: Specials en custom types
+function noCredits(row) {
+  return isSpecial(row) || isCustom(row);
+}
+
 // Werkelijke duur van een slot in minuten (start/eind zijn 'HH:MM')
 function slotMinutes(startTime, endTime) {
   const [sh, sm] = String(startTime || '').split(':').map(Number);
@@ -29,4 +40,4 @@ function slotMinutes(startTime, endTime) {
   return mins > 0 ? mins : null;
 }
 
-module.exports = { SPECIAL_TYPE_NAME, isSpecialName, isSpecial, slotMinutes };
+module.exports = { SPECIAL_TYPE_NAME, isSpecialName, isSpecial, isCustom, noCredits, slotMinutes };

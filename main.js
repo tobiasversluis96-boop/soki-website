@@ -345,7 +345,7 @@ document.head.appendChild(revealStyle);
     var parts = s.date.split('-').map(Number);
     var day   = parts[2];
     var mon   = MONTH_NL[parts[1] - 1];
-    var spotsHtml = s.spots_left <= 5
+    var spotsHtml = (s.spots_left <= 5 && !s.external_url)
       ? '<span class="spots-badge ' + spotsClass(s.spots_left) + '">' + spotsLabel(s.spots_left) + '</span>'
       : '';
     var isNL  = SOKI_LANG === 'nl';
@@ -378,7 +378,9 @@ document.head.appendChild(revealStyle);
         '</div>' +
       '</div>' +
       '<div class="session-card__action">' +
-        (s.spots_left > 0
+        (s.external_url
+          ? '<a href="' + escText(s.external_url) + '" target="_blank" rel="noopener" class="btn btn--outline">' + (isNL ? 'Info & boeken' : 'Info & booking') + ' ↗</a>'
+          : s.spots_left > 0
           ? '<a href="/booking?slot=' + s.id + '" class="btn btn--outline">' + (isNL ? 'Boek nu' : 'Book now') + '</a>'
           : '<span class="btn btn--outline" style="opacity:.45;cursor:default;">' + (isNL ? 'Vol' : 'Full') + '</span>') +
       '</div>' +

@@ -51,7 +51,7 @@ function communityPriceCents(slot) {
 
 // Valt dit slot (ongeacht het moment van vragen) in een Community Rate-venster?
 function inCommunityWindow(slot) {
-  if (!slot || slot.is_private || slot.is_cancelled) return false;
+  if (!slot || slot.is_private || slot.is_cancelled || slot.is_custom) return false;
   if (!(slot.price_cents > 0)) return false;
   if (EXCLUDED_NAME.test(slot.session_name || '')) return false;
   const [y, m, d] = String(slot.date).split('-').map(Number);

@@ -398,6 +398,12 @@ async function initializeDB() {
   await pool.query('ALTER TABLE time_slots ADD COLUMN IF NOT EXISTS artist TEXT');
   // Speciale editie (bijv. "Singles edition"): vrij label, zichtbaar op de site
   await pool.query('ALTER TABLE time_slots ADD COLUMN IF NOT EXISTS edition TEXT');
+  // Custom sessietypes (bijv. massages), zelf aan te maken in het admin panel:
+  // geen saunabezoek (telt niet als bezoek), buiten membership/strippenkaart.
+  // Optioneel een externe link: dan boekt de gast via die website en niet bij SOKI.
+  await pool.query('ALTER TABLE session_types ADD COLUMN IF NOT EXISTS is_custom BOOLEAN DEFAULT FALSE');
+  await pool.query('ALTER TABLE session_types ADD COLUMN IF NOT EXISTS description_nl TEXT');
+  await pool.query('ALTER TABLE session_types ADD COLUMN IF NOT EXISTS external_url TEXT');
   // Vast sessietype "Special" voor losse eenmalige sessies (bijv. Aufguss mini
   // masterclass): naam, prijs en capaciteit worden per slot ingesteld.
   await pool.query(`
@@ -790,6 +796,26 @@ const queries = {
     return rows;
   },
 
+  // Custom sessietypes (admin): alleen deze zijn via het admin panel aan te
+  // maken en te wijzigen; de vaste types hangen op naam aan bestaande logica.
+  createCustomSessionType: async (t) => {
+    const { rows } = await pool.query(`
+      INSERT INTO session_types (name, description, description_nl, duration_min, price_cents, max_capacity, color, is_active, is_custom, external_url)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9) RETURNING *`,
+      [t.name, t.description, t.description_nl, t.duration_min, t.price_cents, t.max_capacity, t.color, t.is_active, t.external_url]);
+    return rows[0];
+  },
+
+  updateCustomSessionType: async (id, t) => {
+    const { rows } = await pool.query(`
+      UPDATE session_types
+         SET name = $2, description = $3, description_nl = $4, duration_min = $5, price_cents = $6,
+             max_capacity = $7, color = $8, is_active = $9, external_url = $10
+       WHERE id = $1 AND is_custom = TRUE RETURNING *`,
+      [id, t.name, t.description, t.description_nl, t.duration_min, t.price_cents, t.max_capacity, t.color, t.is_active, t.external_url]);
+    return rows[0] || null;
+  },
+
   // Time slots
   getSlotsForMonth: async (sessionTypeId, year, month) => {
     const from = `${year}-${String(month).padStart(2, '0')}-01`;
@@ -799,6 +825,10 @@ const queries = {
              ts.max_capacity, ts.is_cancelled, ts.is_private, ts.artist, ts.edition,
              st.name         AS session_name,
              st.color        AS type_color,
+             st.is_custom,
+             CASE WHEN st.is_custom THEN st.description    END AS type_description,
+             CASE WHEN st.is_custom THEN st.description_nl END AS type_description_nl,
+             CASE WHEN st.is_custom THEN st.external_url   END AS external_url,
              COALESCE(ts.price_cents, st.price_cents)  AS price_cents,
              st.max_capacity AS type_capacity,
              COALESCE(SUM(CASE WHEN b.status != 'cancelled' AND (b.hold_until IS NULL OR b.hold_until > NOW()) THEN b.group_size ELSE 0 END), 0)::int AS booked,
@@ -810,7 +840,7 @@ const queries = {
         AND ts.date BETWEEN $2 AND $3
         AND ts.is_cancelled = FALSE
         AND ts.is_private = FALSE
-      GROUP BY ts.id, st.name, st.color, st.price_cents, st.max_capacity
+      GROUP BY ts.id, st.id
       ORDER BY ts.date, ts.start_time
     `, [sessionTypeId, from, to]);
     return rows;
@@ -820,6 +850,8 @@ const queries = {
     const { rows } = await pool.query(`
       SELECT ts.*,
              st.name         AS session_name,
+             st.is_custom,
+             st.external_url,
              COALESCE(ts.price_cents, st.price_cents)  AS price_cents,
              st.max_capacity AS type_capacity,
              COALESCE(SUM(CASE WHEN b.status != 'cancelled' AND (b.hold_until IS NULL OR b.hold_until > NOW()) THEN b.group_size ELSE 0 END), 0)::int AS booked,
@@ -828,7 +860,7 @@ const queries = {
       JOIN session_types st ON st.id = ts.session_type_id
       LEFT JOIN bookings b ON b.time_slot_id = ts.id
       WHERE ts.id = $1
-      GROUP BY ts.id, st.name, st.price_cents, st.max_capacity
+      GROUP BY ts.id, st.id
     `, [id]);
     return rows[0] || null;
   },
@@ -966,7 +998,8 @@ const queries = {
       FROM users u
       LEFT JOIN bookings b ON b.user_id = u.id AND b.status = 'confirmed'
         AND EXISTS (
-          SELECT 1 FROM time_slots ts WHERE ts.id = b.time_slot_id
+          SELECT 1 FROM time_slots ts JOIN session_types st ON st.id = ts.session_type_id
+          WHERE ts.id = b.time_slot_id AND st.is_custom IS NOT TRUE
             AND (ts.date || ' ' || ts.start_time) <= to_char(NOW() AT TIME ZONE 'Europe/Amsterdam', 'YYYY-MM-DD HH24:MI')
         )
       GROUP BY u.id
@@ -1039,6 +1072,7 @@ const queries = {
         u.admin_notes_private,
         (SELECT COUNT(*)::int FROM bookings pb
           JOIN time_slots pts ON pts.id = pb.time_slot_id
+          JOIN session_types pst ON pst.id = pts.session_type_id AND pst.is_custom IS NOT TRUE
           WHERE pb.user_id = u.id AND pb.status = 'confirmed'
             AND pb.id <> b.id
             AND (pts.date < ts.date OR (pts.date = ts.date AND pts.start_time < ts.start_time))
@@ -1216,7 +1250,8 @@ const queries = {
       SELECT b.*,
              u.name AS customer_name, u.email AS customer_email,
              ts.date, ts.start_time, ts.end_time, ts.artist, ts.edition,
-             st.name AS session_name, st.duration_min
+             st.name AS session_name, st.duration_min,
+             st.is_custom, st.description AS type_description, st.description_nl AS type_description_nl
       FROM bookings b
       JOIN users u ON u.id = b.user_id
       JOIN time_slots ts ON ts.id = b.time_slot_id
@@ -1231,7 +1266,8 @@ const queries = {
       SELECT b.*,
              u.name AS customer_name, u.email AS customer_email,
              ts.date, ts.start_time, ts.end_time,
-             st.name AS session_name
+             st.name AS session_name,
+             st.is_custom, st.description AS type_description, st.description_nl AS type_description_nl
       FROM bookings b
       JOIN users u ON u.id = b.user_id
       JOIN time_slots ts ON ts.id = b.time_slot_id
@@ -1651,6 +1687,7 @@ const queries = {
       FROM time_slots ts
       JOIN session_types st ON st.id = ts.session_type_id
       WHERE ts.date = $1 AND ts.is_cancelled = FALSE
+        AND st.is_custom IS NOT TRUE -- custom (bijv. massage) loopt naast de sauna
         AND ts.start_time < $3 AND ts.end_time > $2
         AND ($4::int IS NULL OR ts.id != $4)
       ORDER BY ts.start_time
@@ -1863,7 +1900,8 @@ const queries = {
       SELECT b.id, b.group_size, b.total_cents,
              u.name AS customer_name, u.email AS customer_email,
              ts.date, ts.start_time, ts.end_time, ts.artist, ts.edition,
-             st.name AS session_name
+             st.name AS session_name,
+             st.is_custom, st.description AS type_description, st.description_nl AS type_description_nl
       FROM bookings b
       JOIN users u ON u.id = b.user_id
       JOIN time_slots ts ON ts.id = b.time_slot_id
@@ -1891,6 +1929,7 @@ const queries = {
       FROM users u
       JOIN bookings b ON b.user_id = u.id AND b.status = 'confirmed' AND b.checked_in = TRUE
       JOIN time_slots ts ON ts.id = b.time_slot_id
+      JOIN session_types st ON st.id = ts.session_type_id AND st.is_custom IS NOT TRUE
       WHERE u.first_visit_thanks_sent = FALSE
       GROUP BY u.id, u.name, u.email
       HAVING MIN(ts.date) = ((NOW() AT TIME ZONE 'Europe/Amsterdam')::date - 1)::text
@@ -2960,7 +2999,7 @@ const queries = {
   // Milestones
   getUserVisitCount: async (userId) => {
     const { rows } = await pool.query(
-      "SELECT COUNT(*)::int AS count FROM bookings WHERE user_id = $1 AND status = 'confirmed' AND checked_in = TRUE",
+      "SELECT COUNT(*)::int AS count FROM bookings b JOIN time_slots ts ON ts.id = b.time_slot_id JOIN session_types st ON st.id = ts.session_type_id WHERE b.user_id = $1 AND b.status = 'confirmed' AND b.checked_in = TRUE AND st.is_custom IS NOT TRUE",
       [userId]
     );
     return rows[0].count;
