@@ -1032,16 +1032,12 @@ const queries = {
     await pool.query('UPDATE users SET discount_pct = $1 WHERE id = $2', [pct, userId]);
   },
 
-  // Combi-deal Kantine: aantal diners per sessie (voor de deelbare kokspagina).
-  // redeemed_* telt alleen tickets die bij Kantine gescand (verzilverd) zijn;
-  // alleen die tellen mee in de archief- en totaalaantallen.
+  // Combi-deal Kantine: aantal diners per sessie (voor de deelbare kokspagina)
   getKantineCombiStats: async () => {
     const { rows } = await pool.query(`
       SELECT ts.date, ts.start_time, ts.end_time, st.name AS session_name,
              SUM(b.group_size)::int AS diners, COUNT(*)::int AS bookings,
-             COUNT(*) FILTER (WHERE u.discount_pct > 0)::int AS huurders,
-             COALESCE(SUM(b.group_size) FILTER (WHERE b.kantine_redeemed_at IS NOT NULL), 0)::int AS redeemed_diners,
-             COUNT(*) FILTER (WHERE b.kantine_redeemed_at IS NOT NULL AND u.discount_pct > 0)::int AS redeemed_huurders
+             COUNT(*) FILTER (WHERE u.discount_pct > 0)::int AS huurders
       FROM bookings b
       JOIN users u ON u.id = b.user_id
       JOIN time_slots ts ON ts.id = b.time_slot_id
