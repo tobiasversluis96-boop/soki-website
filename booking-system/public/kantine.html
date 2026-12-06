@@ -77,8 +77,9 @@
       var upcoming = [], past = [], total = 0, totalHuurders = 0;
       rows.forEach(function(r) {
         r.day = String(r.date).slice(0, 10);
-        total += r.diners;
-        totalHuurders += r.huurders || 0;
+        // Alleen gescande (verzilverde) diners tellen mee in archief en totaal
+        total += r.redeemed_diners || 0;
+        totalHuurders += r.redeemed_huurders || 0;
         (r.day >= today ? upcoming : past).push(r);
       });
       upcoming.sort(function(a, b) { return (a.day + a.start_time) < (b.day + b.start_time) ? -1 : 1; });
@@ -89,7 +90,7 @@
           '<img src="/images/kantine-logo.png" alt="Kantine" style="height:104px;">' +
         '</div>' +
         '<h1 class="kantine-title">Combi-diners SOKI × Kantine</h1>' +
-        '<p class="kantine-sub">Aantal geboekte 2-gangendiners per saunasessie. Deze pagina is altijd actueel - ververs voor de laatste stand.</p>';
+        '<p class="kantine-sub">Komende sessies: aantal geboekte 2-gangendiners, zodat jullie weten waar je op kunt rekenen. Archief en totaal tellen alleen gescande (gebruikte) tickets. Deze pagina is altijd actueel - ververs voor de laatste stand.</p>';
 
       html += '<div class="kantine-section">Vandaag &amp; komende sessies</div>';
       html += upcoming.length
@@ -100,10 +101,11 @@
         var months = {};
         past.forEach(function(r) {
           var key = r.day.slice(0, 7);
-          if (!months[key]) months[key] = { diners: 0, huurders: 0, sessions: 0 };
-          months[key].diners   += r.diners;
-          months[key].huurders += r.huurders || 0;
-          months[key].sessions++;
+          if (!months[key]) months[key] = { diners: 0, huurders: 0, sessions: 0, booked: 0 };
+          months[key].diners   += r.redeemed_diners || 0;
+          months[key].huurders += r.redeemed_huurders || 0;
+          months[key].booked   += r.diners;
+          if (r.redeemed_diners > 0) months[key].sessions++;
         });
         html += '<div class="kantine-section">Archief per maand</div>';
         html += Object.keys(months).sort().reverse().map(function(key) {
@@ -112,14 +114,15 @@
           var label = new Date(p[0], p[1] - 1, 1).toLocaleDateString('nl-NL', { month: 'long', year: 'numeric' });
           return '<div class="kantine-row">' +
             '<span class="when">' + esc(label) + '<small>' + m.sessions + ' sessie' + (m.sessions === 1 ? '' : 's') + '</small></span>' +
-            '<span class="count">' + m.diners + ' diner' + (m.diners === 1 ? '' : 's') +
+            '<span class="count">' + m.diners + ' gescand' +
               (m.huurders > 0 ? '<small>waarvan ' + m.huurders + ' huurder' + (m.huurders === 1 ? '' : 's') + '</small>' : '') +
+              (m.booked > m.diners ? '<small>' + (m.booked - m.diners) + ' geboekt maar niet gescand</small>' : '') +
             '</span>' +
           '</div>';
         }).join('');
       }
 
-      html += '<div class="kantine-total"><span>Totaal verkocht</span><span>' + total + ' diners</span></div>';
+      html += '<div class="kantine-total"><span>Totaal gebruikt (gescand)</span><span>' + total + ' diner' + (total === 1 ? '' : 's') + '</span></div>';
       if (totalHuurders > 0) {
         html += '<div class="kantine-sub" style="margin:0.5rem 0 0;text-align:right;">waarvan ' + totalHuurders + ' huurder' + (totalHuurders === 1 ? '' : 's') + ' (betalen €10 i.p.v. €12)</div>';
       }
@@ -134,6 +137,7 @@
       '<span class="when">' + esc(dateStr) + (isToday ? ' · vandaag' : '') +
         '<small>' + esc(r.session_name) + ' · ' + esc(String(r.start_time).slice(0, 5)) + '–' + esc(String(r.end_time).slice(0, 5)) + '</small></span>' +
       '<span class="count">' + r.diners + ' diner' + (r.diners === 1 ? '' : 's') +
+        ((isToday || r.redeemed_diners > 0) ? '<small>' + (r.redeemed_diners || 0) + ' gescand</small>' : '') +
         (r.huurders > 0 ? '<small>waarvan ' + r.huurders + ' huurder' + (r.huurders === 1 ? '' : 's') + '</small>' : '') +
       '</span>' +
     '</div>';
