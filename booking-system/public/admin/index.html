@@ -1473,6 +1473,30 @@
   </div>
 </div>
 
+<!-- ── Terugbetalen zonder annuleren ─────────────────────────────────────── -->
+<div class="modal-overlay" id="payback-modal">
+  <div class="modal" style="max-width:520px">
+    <h3>Terugbetalen</h3>
+    <p id="payback-current" style="color:var(--muted);font-size:14px;margin-bottom:14px"></p>
+    <div id="payback-options" style="display:flex;flex-direction:column;gap:10px;margin-bottom:12px"></div>
+    <div id="payback-amount-wrap" style="display:none;margin-bottom:12px">
+      <div class="form-group" style="margin-bottom:8px">
+        <label class="form-label" for="payback-amount">Bedrag (€)</label>
+        <input class="form-input" type="number" id="payback-amount" min="0.01" step="0.01">
+      </div>
+      <label id="payback-kantine-wrap" style="display:flex;gap:8px;align-items:center;font-size:14px;cursor:pointer">
+        <input type="checkbox" id="payback-kantine" style="width:auto"> Kantine-diner ook van de aantallen afhalen
+      </label>
+    </div>
+    <div style="font-size:12px;color:var(--muted);line-height:1.5;margin-bottom:6px">Het geld gaat via Stripe terug naar de klant. De boeking blijft staan (de sessie is niet geannuleerd); het bedrag gaat van de omzet af. Wil je een komende sessie annuleren, gebruik dan "Annuleren".</div>
+    <div class="form-error" id="payback-error"></div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn--outline" id="payback-cancel">Annuleren</button>
+      <button type="button" class="btn btn--primary" id="payback-save">Terugbetalen</button>
+    </div>
+  </div>
+</div>
+
 <!-- ── Refund choice modal (boeking annuleren) ───────────────────────────── -->
 <div class="modal-overlay" id="refund-modal">
   <div class="modal">
@@ -1540,7 +1564,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script src="/admin/admin.js?v=20261204-1"></script>
+<script src="/admin/admin.js?v=20261206-1"></script>
 <script src="/js/pw-toggle.js"></script>
 </body>
 </html>

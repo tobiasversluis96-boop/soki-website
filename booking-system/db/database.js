@@ -414,6 +414,11 @@ async function initializeDB() {
   await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS checked_in BOOLEAN DEFAULT FALSE');
   await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS kantine_addon_cents INTEGER NOT NULL DEFAULT 0');
   await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS kantine_redeemed_at TIMESTAMPTZ');
+  // Losse terugbetaling vanuit het admin panel (bijv. na afloop van de sessie):
+  // refunded_cents gaat van de omzet af; kantine_refunded haalt het diner uit
+  // de Kantine-aantallen en maakt de combi-QR ongeldig.
+  await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS refunded_cents INTEGER NOT NULL DEFAULT 0');
+  await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS kantine_refunded BOOLEAN NOT NULL DEFAULT FALSE');
   await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS reminder_sent BOOLEAN DEFAULT FALSE');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS first_visit_thanks_sent BOOLEAN DEFAULT FALSE');
   // AVG: expliciete toestemming voor marketingmail; NULL = geen toestemming
@@ -1042,7 +1047,7 @@ const queries = {
       JOIN users u ON u.id = b.user_id
       JOIN time_slots ts ON ts.id = b.time_slot_id
       JOIN session_types st ON st.id = ts.session_type_id
-      WHERE b.kantine_addon_cents > 0 AND b.status = 'confirmed'
+      WHERE b.kantine_addon_cents > 0 AND b.status = 'confirmed' AND NOT b.kantine_refunded
       GROUP BY ts.date, ts.start_time, ts.end_time, st.name
       ORDER BY ts.date DESC, ts.start_time DESC
     `);
@@ -1149,6 +1154,16 @@ const queries = {
       RETURNING date, note, updated_by, updated_at
     `, [date, note.trim(), updatedBy || null]);
     return rows[0];
+  },
+
+  // Losse terugbetaling (admin) vastleggen; removeKantine haalt het diner eraf
+  recordManualRefund: async (bookingId, cents, removeKantine) => {
+    const { rows } = await pool.query(
+      `UPDATE bookings SET refunded_cents = refunded_cents + $2,
+              kantine_refunded = kantine_refunded OR ($3 AND kantine_addon_cents > 0)
+        WHERE id = $1 RETURNING refunded_cents, kantine_refunded`,
+      [bookingId, cents, !!removeKantine]);
+    return rows[0] || null;
   },
 
   // Atomair: alleen de eerste verzilvering slaagt (voorkomt dubbel gebruik bij Kantine)
@@ -2890,7 +2905,7 @@ const queries = {
       // Hybride creditsboeking: alleen het via Stripe betaalde deel (paid_cents) telt;
       // oudere hybride boekingen zonder paid_cents vallen terug op het dinerbedrag.
       pool.query(`
-        SELECT COALESCE(SUM(CASE WHEN credits_used > 0 THEN COALESCE(paid_cents, kantine_addon_cents, 0) ELSE total_cents END), 0)::int AS n
+        SELECT COALESCE(SUM(CASE WHEN credits_used > 0 THEN COALESCE(paid_cents, kantine_addon_cents, 0) ELSE total_cents END - refunded_cents), 0)::int AS n
         FROM bookings WHERE status = 'confirmed' AND stripe_payment_intent_id IS NOT NULL
       `),
       pool.query('SELECT COALESCE(SUM(initial_amount_cents),0)::int AS n FROM gift_cards WHERE stripe_payment_intent_id IS NOT NULL'),

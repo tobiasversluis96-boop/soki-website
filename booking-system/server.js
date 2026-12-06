@@ -342,7 +342,8 @@ app.get('/api/kantine/combi', async (req, res) => {
 // diners - géén naam of e-mail. Vereist de kantinesleutel én de handtekening
 // uit de QR-code van het ticket.
 function kantineScanInfo(booking) {
-  const combi = (booking.kantine_addon_cents || 0) > 0;
+  // Teruggestort diner (admin) telt niet meer als geldige combi
+  const combi = (booking.kantine_addon_cents || 0) > 0 && !booking.kantine_refunded;
   return {
     id:           booking.id,
     date:         booking.date,
@@ -377,7 +378,7 @@ app.post('/api/kantine/redeem/:bookingId', async (req, res) => {
   if (!booking) return res.status(404).json({ error: 'Boeking niet gevonden' });
   if (booking.status !== 'confirmed')
     return res.status(400).json({ error: 'Boeking is niet bevestigd', ...kantineScanInfo(booking) });
-  if ((booking.kantine_addon_cents || 0) === 0)
+  if ((booking.kantine_addon_cents || 0) === 0 || booking.kantine_refunded)
     return res.status(400).json({ error: 'Geen combi-deal bij deze boeking', ...kantineScanInfo(booking) });
   const result = await queries.redeemKantineBooking(bookingId);
   if (!result)

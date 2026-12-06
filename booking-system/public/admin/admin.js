@@ -610,12 +610,15 @@
         <td>${formatDate(b.date)}</td>
         <td>${b.start_time}–${b.end_time}</td>
         <td>${b.group_size}</td>
-        <td>${formatBookingPayment(b)}${b.discount_code ? `<div style="font-size:11px;color:var(--muted)">🏷️ ${escapeHtml(b.discount_code)}</div>` : ''}</td>
+        <td>${formatBookingPayment(b)}${Number(b.refunded_cents) > 0 ? `<div style="font-size:11px;color:#B23A0F">↩ ${formatEur(b.refunded_cents)} terugbetaald${b.kantine_refunded ? ' (incl. diner)' : ''}</div>` : (b.kantine_refunded ? '<div style="font-size:11px;color:#B23A0F">↩ diner terugbetaald</div>' : '')}${b.discount_code ? `<div style="font-size:11px;color:var(--muted)">🏷️ ${escapeHtml(b.discount_code)}</div>` : ''}</td>
         <td>${statusBadge(b.status, b.cancel_reason)}</td>
         <td>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
           ${b.status === 'confirmed' && isAdminUser
             ? `<button class="btn btn--outline btn--sm" onclick="openMoveBooking(${b.id})">Verzetten</button>`
+            : ''}
+          ${b.status === 'confirmed' && isAdminUser && b.stripe_payment_intent_id && b.stripe_payment_status === 'succeeded'
+            ? `<button class="btn btn--outline btn--sm" onclick="openPayback(${b.id})">Terugbetalen</button>`
             : ''}
           ${b.status !== 'cancelled' && isAdminUser
             ? `<button class="btn btn--danger btn--sm" onclick="cancelBooking(${b.id})">Annuleren</button>`
@@ -627,6 +630,69 @@
   }
 
   document.getElementById('filter-apply').addEventListener('click', loadBookings);
+
+  // ─── Terugbetalen zonder annuleren (bijv. na afloop) ───────────────────────
+  let paybackBooking = null;
+  window.openPayback = function (id) {
+    paybackBooking = lastBookings.find(b => b.id === id);
+    if (!paybackBooking) return;
+    const b = paybackBooking;
+    const kantine = Number(b.kantine_addon_cents) || 0;
+    const already = Number(b.refunded_cents) || 0;
+    document.getElementById('payback-current').textContent =
+      '#' + b.id + ' · ' + b.customer_name + ' · ' + b.session_name + ', ' + formatDate(b.date) + ' ' + b.start_time +
+      (already > 0 ? ' · al terugbetaald: ' + formatEur(already) : '');
+    const opts = [];
+    if (kantine > 0 && !b.kantine_refunded)
+      opts.push(['kantine', 'Alleen het Kantine-diner (' + formatEur(kantine) + ') - gaat ook van de Kantine-aantallen af']);
+    opts.push(['full', 'Alles wat nog niet is terugbetaald' + (kantine > 0 && !b.kantine_refunded ? ' (incl. diner)' : '')]);
+    opts.push(['amount', 'Eigen bedrag']);
+    document.getElementById('payback-options').innerHTML = opts.map((o, i) =>
+      `<label style="display:flex;gap:8px;align-items:flex-start;font-size:14px;cursor:pointer">
+        <input type="radio" name="payback-mode" value="${o[0]}" ${i === 0 ? 'checked' : ''} style="width:auto;margin-top:3px"> ${escapeHtml(o[1])}
+      </label>`).join('');
+    document.getElementById('payback-kantine-wrap').style.display = kantine > 0 && !b.kantine_refunded ? 'flex' : 'none';
+    document.getElementById('payback-kantine').checked = false;
+    document.getElementById('payback-amount').value = '';
+    document.getElementById('payback-error').textContent = '';
+    updatePaybackMode();
+    document.getElementById('payback-modal').classList.add('open');
+  };
+  function updatePaybackMode() {
+    const sel = document.querySelector('input[name="payback-mode"]:checked');
+    document.getElementById('payback-amount-wrap').style.display = sel && sel.value === 'amount' ? 'block' : 'none';
+  }
+  document.getElementById('payback-options').addEventListener('change', updatePaybackMode);
+  document.getElementById('payback-cancel').addEventListener('click', () =>
+    document.getElementById('payback-modal').classList.remove('open'));
+  document.getElementById('payback-save').addEventListener('click', async () => {
+    const b = paybackBooking;
+    const sel = document.querySelector('input[name="payback-mode"]:checked');
+    const err = document.getElementById('payback-error');
+    if (!b || !sel) return;
+    const body = { mode: sel.value };
+    if (sel.value === 'amount') {
+      body.amount_cents = Math.round(parseFloat(document.getElementById('payback-amount').value || '0') * 100);
+      body.remove_kantine = document.getElementById('payback-kantine').checked;
+      if (!(body.amount_cents > 0)) { err.textContent = 'Vul een bedrag in.'; return; }
+    }
+    const label = sel.value === 'kantine' ? 'het Kantine-diner' : sel.value === 'full' ? 'alles wat nog openstaat' : formatEur(body.amount_cents);
+    if (!confirm('Weet je zeker dat je ' + label + ' wilt terugbetalen aan ' + b.customer_name + '? Dit kan niet ongedaan worden gemaakt.')) return;
+    const btn = document.getElementById('payback-save');
+    btn.disabled = true;
+    err.textContent = '';
+    try {
+      const r = await api('/bookings/' + b.id + '/refund', { method: 'POST', body: JSON.stringify(body) });
+      btn.disabled = false;
+      if (!r.ok) { err.textContent = r.error || 'Terugbetalen mislukt.'; return; }
+      document.getElementById('payback-modal').classList.remove('open');
+      alert(formatEur(r.refunded_cents) + ' is terugbetaald via Stripe.' + (r.kantine_removed ? ' Het diner telt niet meer mee bij Kantine.' : ''));
+      loadBookings();
+    } catch {
+      btn.disabled = false;
+      err.textContent = 'Terugbetalen mislukt.';
+    }
+  });
 
   // ─── Boeking verzetten ────────────────────────────────────────────────────
   // Kies een komend slot (90 dagen vooruit); de betaling blijft ongewijzigd,

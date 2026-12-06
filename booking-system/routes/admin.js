@@ -200,6 +200,58 @@ router.get('/bookings/:id', requireAdmin, async (req, res) => {
   res.json(booking);
 });
 
+// POST /api/admin/bookings/:id/refund - (deel)terugbetaling zonder annuleren,
+// bijv. als de sessie al geweest is. Body: { mode: 'kantine'|'full'|'amount',
+// amount_cents, remove_kantine }. Stort terug via Stripe en legt het bedrag
+// vast, zodat omzet en Kantine-aantallen kloppen.
+router.post('/bookings/:id/refund', requireAdmin, async (req, res) => {
+  const booking = await queries.getBookingById(req.params.id);
+  if (!booking) return res.status(404).json({ error: 'Boeking niet gevonden.' });
+  if (booking.status !== 'confirmed')
+    return res.status(400).json({ error: 'Alleen bevestigde boekingen kunnen hier worden terugbetaald. Een geannuleerde boeking is al via de annulering afgehandeld.' });
+  if (!booking.stripe_payment_intent_id || booking.stripe_payment_status !== 'succeeded')
+    return res.status(400).json({ error: 'Deze boeking is niet via Stripe betaald, er valt niets terug te storten.' });
+
+  const mode = String(req.body.mode || '');
+  const kantineCents = Number(booking.kantine_addon_cents) || 0;
+  let refundable;
+  try {
+    const intent = await stripe.paymentIntents.retrieve(booking.stripe_payment_intent_id, { expand: ['latest_charge'] });
+    const charge = intent.latest_charge;
+    refundable = charge && typeof charge === 'object' ? charge.amount - charge.amount_refunded : 0;
+  } catch (e) {
+    return res.status(502).json({ error: 'Kon de betaling niet ophalen bij Stripe: ' + e.message });
+  }
+  if (!(refundable > 0)) return res.status(400).json({ error: 'Deze betaling is al volledig terugbetaald.' });
+
+  let amount, removeKantine;
+  if (mode === 'kantine') {
+    if (!(kantineCents > 0)) return res.status(400).json({ error: 'Bij deze boeking is geen Kantine-diner geboekt.' });
+    if (booking.kantine_refunded) return res.status(400).json({ error: 'Het Kantine-diner is al terugbetaald.' });
+    amount = Math.min(kantineCents, refundable);
+    removeKantine = true;
+  } else if (mode === 'full') {
+    amount = refundable;
+    removeKantine = kantineCents > 0;
+  } else if (mode === 'amount') {
+    amount = Math.round(Number(req.body.amount_cents));
+    if (!(amount > 0)) return res.status(400).json({ error: 'Vul een bedrag in.' });
+    if (amount > refundable) return res.status(400).json({ error: `Er kan maximaal €${(refundable / 100).toFixed(2)} worden terugbetaald.` });
+    removeKantine = req.body.remove_kantine === true && kantineCents > 0;
+  } else {
+    return res.status(400).json({ error: 'Kies wat je wilt terugbetalen.' });
+  }
+
+  try {
+    await stripe.refunds.create({ payment_intent: booking.stripe_payment_intent_id, amount, metadata: { booking_id: String(booking.id), source: 'admin_manual' } });
+  } catch (e) {
+    return res.status(502).json({ error: 'Terugbetalen via Stripe is mislukt: ' + e.message });
+  }
+  const saved = await queries.recordManualRefund(booking.id, amount, removeKantine);
+  queries.auditLog({ ...actorOf(req), action: 'booking_refunded', target: `booking:${booking.id}`, detail: `${mode}: ${amount} cents${removeKantine ? ', kantine eraf' : ''}`, ip: req.ip });
+  res.json({ ok: true, refunded_cents: amount, total_refunded_cents: saved ? saved.refunded_cents : amount, kantine_removed: removeKantine });
+});
+
 // Body: { refund: true|false } - standaard terugbetalen. Met refund:false
 // (no-show, annulering binnen 24u) blijft het geld bij SOKI; credits en
 // cadeaubonsaldo gaan dan ook niet terug.
@@ -854,8 +906,8 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
         SELECT
           TO_CHAR(ts.date::date, 'IYYY-"W"IW') AS week,
           CASE WHEN b.stripe_payment_intent_id IS NULL THEN 0
-               WHEN b.credits_used > 0 THEN COALESCE(b.paid_cents, b.kantine_addon_cents, 0)
-               ELSE b.total_cents END AS revenue_cents,
+               WHEN b.credits_used > 0 THEN COALESCE(b.paid_cents, b.kantine_addon_cents, 0) - b.refunded_cents
+               ELSE b.total_cents - b.refunded_cents END AS revenue_cents,
           1 AS bookings
         FROM bookings b
         JOIN time_slots ts ON ts.id = b.time_slot_id
@@ -1002,8 +1054,8 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
         SELECT
           TO_CHAR(DATE_TRUNC('month', ts.date::date), 'YYYY-MM') AS month,
           CASE WHEN b.stripe_payment_intent_id IS NULL THEN 0
-               WHEN b.credits_used > 0 THEN COALESCE(b.paid_cents, b.kantine_addon_cents, 0)
-               ELSE b.total_cents END AS revenue_cents,
+               WHEN b.credits_used > 0 THEN COALESCE(b.paid_cents, b.kantine_addon_cents, 0) - b.refunded_cents
+               ELSE b.total_cents - b.refunded_cents END AS revenue_cents,
           1 AS bookings
         FROM bookings b
         JOIN time_slots ts ON ts.id = b.time_slot_id
@@ -1052,7 +1104,7 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
     booking_rev AS (
       SELECT ts.date::date AS d,
              SUM(CASE WHEN b.credits_used > 0 THEN COALESCE(b.paid_cents, b.kantine_addon_cents, 0)
-                      ELSE b.total_cents END)::bigint AS cents
+                      ELSE b.total_cents END - b.refunded_cents)::bigint AS cents
       FROM bookings b
       JOIN time_slots ts ON ts.id = b.time_slot_id
       WHERE b.status = 'confirmed' AND b.stripe_payment_intent_id IS NOT NULL
