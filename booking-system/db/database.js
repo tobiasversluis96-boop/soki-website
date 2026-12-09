@@ -572,10 +572,10 @@ async function initializeDB() {
   // Inhaalslag bij elke start (idempotent): actieve memberships waarvan de
   // periode al is doorgeschoven maar de credits nog niet voor die periode zijn
   // aangevuld (bijv. omdat de SEPA-incasso nog liep). Zelfde regel als
-  // renewSubscriptionCredits: plan-credits + alleen een eventuele halve credit.
+  // renewSubscriptionCredits: plan-credits, + 0,5 alleen bij een saldo van precies 0,5.
   const { rowCount: caughtUp } = await pool.query(`
     UPDATE subscriptions s
-    SET credits_remaining = p.credits_per_month + (COALESCE(s.credits_remaining, 0) - floor(COALESCE(s.credits_remaining, 0))),
+    SET credits_remaining = p.credits_per_month + CASE WHEN s.credits_remaining = 0.5 THEN 0.5 ELSE 0 END,
         period_started_at = s.credits_reset_at,
         credits_reset_at = s.current_period_end
     FROM subscription_plans p
@@ -2155,14 +2155,15 @@ const queries = {
   // Nieuwe periode: credits aanvullen zodra de periode begint (ook als de
   // incasso nog loopt). Idempotent per periode: alleen als de credits nog niet
   // voor deze periode zijn gezet (credits_reset_at = einde van de periode
-  // waarvoor de credits gelden). Oud saldo vervalt, alleen een halve credit
-  // gaat mee. Niet bij gepauzeerde of nog niet betaalde memberships.
+  // waarvoor de credits gelden). Oud saldo vervalt; alleen een saldo van
+  // precies een halve credit gaat mee (1,5 over = gewoon het plan-aantal).
+  // Niet bij gepauzeerde of nog niet betaalde memberships.
   renewSubscriptionCredits: async (stripeSubId, creditsPerMonth, periodEnd) => {
     const end = validDateOrNull(periodEnd);
     if (!end) return null;
     const { rows } = await pool.query(`
       UPDATE subscriptions
-      SET credits_remaining = $2 + (COALESCE(credits_remaining, 0) - floor(COALESCE(credits_remaining, 0))),
+      SET credits_remaining = $2 + CASE WHEN credits_remaining = 0.5 THEN 0.5 ELSE 0 END,
           period_started_at = COALESCE(credits_reset_at, NOW()),
           credits_reset_at = $3,
           current_period_end = GREATEST(COALESCE(current_period_end, $3), $3)
