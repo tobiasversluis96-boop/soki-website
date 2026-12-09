@@ -214,9 +214,11 @@ router.post('/stripe', express.raw({ type: 'application/json' }), async (req, re
         const plan  = plans.find(p => p.id === sub.plan_id);
         if (!plan) break;
 
-        // Reset credits for new period
-        await queries.resetSubscriptionCredits(stripeSubId, plan.credits_per_month, periodEnd);
-        console.log(`✓ Credits reset for subscription ${stripeSubId}`);
+        // Betaling binnen: membership (weer) actief en credits aanvullen, tenzij
+        // dat bij de start van de periode al gebeurd is (customer.subscription.updated)
+        await queries.markSubscriptionPaidByStripeId(stripeSubId);
+        const renewed = await queries.renewSubscriptionCredits(stripeSubId, plan.credits_per_month, periodEnd);
+        console.log(renewed ? `✓ Credits reset for subscription ${stripeSubId}` : `✓ Renewal paid for ${stripeSubId} (credits waren al aangevuld)`);
         break;
       }
 
@@ -243,6 +245,16 @@ router.post('/stripe', express.raw({ type: 'application/json' }), async (req, re
           // Een minimale-looptijd-opzegging loopt via cancel_at (vaste einddatum)
           // i.p.v. cancel_at_period_end; allebei tellen als "opgezegd".
           await queries.updateSubscriptionFromWebhook(stripeSub.id, status, periodEnd, stripeSub.cancel_at_period_end || !!stripeSub.cancel_at);
+          // Nieuwe periode begonnen: credits meteen aanvullen, ook als de
+          // (SEPA-)incasso nog loopt. Mislukt die, dan zet Stripe het
+          // abonnement op past_due en is boeken met credits geblokkeerd.
+          if (status === 'active' && local) {
+            const plan = (await queries.getSubscriptionPlans()).find(p => p.id === local.plan_id);
+            if (plan) {
+              const renewed = await queries.renewSubscriptionCredits(stripeSub.id, plan.credits_per_month, periodEnd);
+              if (renewed) console.log(`✓ Credits aangevuld bij start nieuwe periode: ${stripeSub.id}`);
+            }
+          }
         }
         break;
       }

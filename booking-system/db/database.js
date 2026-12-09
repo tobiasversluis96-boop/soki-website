@@ -569,6 +569,23 @@ async function initializeDB() {
   // niet voltooid, vervangen door een nieuwere poging of hold verlopen); dat is
   // géén echte annulering en telt niet mee in de annuleringscijfers.
   await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cancel_reason TEXT');
+  // Inhaalslag bij elke start (idempotent): actieve memberships waarvan de
+  // periode al is doorgeschoven maar de credits nog niet voor die periode zijn
+  // aangevuld (bijv. omdat de SEPA-incasso nog liep). Zelfde regel als
+  // renewSubscriptionCredits: plan-credits + alleen een eventuele halve credit.
+  const { rowCount: caughtUp } = await pool.query(`
+    UPDATE subscriptions s
+    SET credits_remaining = p.credits_per_month + (COALESCE(s.credits_remaining, 0) - floor(COALESCE(s.credits_remaining, 0))),
+        period_started_at = s.credits_reset_at,
+        credits_reset_at = s.current_period_end
+    FROM subscription_plans p
+    WHERE p.id = s.plan_id AND p.credits_per_month IS NOT NULL
+      AND s.status = 'active' AND NOT COALESCE(s.awaiting_first_payment, FALSE)
+      AND s.credits_reset_at IS NOT NULL AND s.current_period_end IS NOT NULL
+      AND s.credits_reset_at < s.current_period_end - INTERVAL '1 day'
+      AND s.credits_reset_at <= NOW()
+  `);
+  if (caughtUp) console.log(`✓ Credits aangevuld voor ${caughtUp} membership(s) met een doorgeschoven periode`);
   // Bestaande data: geannuleerde boekingen die nooit bevestigd of betaald zijn
   await runOnce('booking_unpaid_backfill_nov2026', async () => {
     await pool.query(`
@@ -2135,16 +2152,43 @@ const queries = {
     }
   },
 
-  resetSubscriptionCredits: async (stripeSubId, creditsPerMonth, periodEnd) => {
-    // Een overgebleven halve credit gaat mee naar de nieuwe maand
-    await pool.query(`
+  // Nieuwe periode: credits aanvullen zodra de periode begint (ook als de
+  // incasso nog loopt). Idempotent per periode: alleen als de credits nog niet
+  // voor deze periode zijn gezet (credits_reset_at = einde van de periode
+  // waarvoor de credits gelden). Oud saldo vervalt, alleen een halve credit
+  // gaat mee. Niet bij gepauzeerde of nog niet betaalde memberships.
+  renewSubscriptionCredits: async (stripeSubId, creditsPerMonth, periodEnd) => {
+    const end = validDateOrNull(periodEnd);
+    if (!end) return null;
+    const { rows } = await pool.query(`
       UPDATE subscriptions
       SET credits_remaining = $2 + (COALESCE(credits_remaining, 0) - floor(COALESCE(credits_remaining, 0))),
-          credits_reset_at = COALESCE($3, credits_reset_at + INTERVAL '1 month'),
-          current_period_end = COALESCE($3, current_period_end + INTERVAL '1 month'),
-          status = 'active', period_started_at = NOW()
+          period_started_at = COALESCE(credits_reset_at, NOW()),
+          credits_reset_at = $3,
+          current_period_end = GREATEST(COALESCE(current_period_end, $3), $3)
       WHERE stripe_subscription_id = $1
-    `, [stripeSubId, creditsPerMonth, validDateOrNull(periodEnd)]);
+        AND status = 'active' AND NOT COALESCE(awaiting_first_payment, FALSE)
+        AND (credits_reset_at IS NULL OR credits_reset_at < $3::timestamptz - INTERVAL '1 day')
+      RETURNING id, credits_remaining
+    `, [stripeSubId, creditsPerMonth, end]);
+    return rows[0] || null;
+  },
+
+  // Admin: credits van een membership handmatig instellen
+  setSubscriptionCredits: async (id, credits) => {
+    const { rows } = await pool.query(
+      `UPDATE subscriptions SET credits_remaining = $2 WHERE id = $1 AND credits_remaining IS NOT NULL RETURNING id, credits_remaining`,
+      [id, credits]);
+    return rows[0] || null;
+  },
+
+  // Verlengingsbetaling binnen: een achterstallig membership weer vrijgeven
+  // (niet bij een membership dat nog op zijn allereerste betaling wacht)
+  markSubscriptionPaidByStripeId: async (stripeSubId) => {
+    await pool.query(
+      `UPDATE subscriptions SET status = 'active'
+        WHERE stripe_subscription_id = $1 AND status = 'past_due' AND NOT COALESCE(awaiting_first_payment, FALSE)`,
+      [stripeSubId]);
   },
 
   deductCredits: async (userId, creditsToUse) => {

@@ -2230,7 +2230,14 @@
       // Credits: Unlimited heeft geen teller (credits_remaining is dan null)
       const subCredits = s.credits_remaining === null || s.credits_remaining === undefined
         ? '<span style="color:var(--text-muted);">Unlimited</span>'
-        : `<strong>${String(parseFloat(s.credits_remaining)).replace('.', ',')}</strong>`;
+        : `<strong>${String(parseFloat(s.credits_remaining)).replace('.', ',')}</strong>
+           <button class="btn btn--outline" data-sub-credits="${s.id}" data-current="${parseFloat(s.credits_remaining)}" style="font-size:11px;padding:3px 8px;margin-left:6px;">Aanpassen</button>`;
+      // Zelfcheck: periode doorgeschoven maar credits nog niet aangevuld
+      const notRenewed = s.status === 'active' && s.credits_remaining !== null && s.credits_reset_at && s.current_period_end
+        && new Date(s.credits_reset_at) < new Date(new Date(s.current_period_end).getTime() - 86400000);
+      const creditsNote = notRenewed
+        ? '<div style="font-size:11px;color:#C62828;font-weight:600;">Nog niet aangevuld voor deze periode</div>'
+        : (s.credits_reset_at && s.credits_remaining !== null ? `<div style="font-size:11px;color:var(--text-muted);">Geldig t/m ${new Date(s.credits_reset_at).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' })}</div>` : '');
       const cancelledNote = s.cancel_at_period_end && s.status !== 'expired'
         ? `<div style="font-size:11px;color:#C62828;font-weight:600;">Opgezegd per einde periode</div>`
         : '';
@@ -2248,7 +2255,7 @@
           <td>${escapeHtml(s.plan_name)}</td>
           <td>${formatEur(s.price_cents)}</td>
           <td><span style="color:${statusColor};font-weight:600;font-size:13px;">${statusLabel}</span>${resumesAt ? `<div style="font-size:11px;color:var(--text-muted);">Hervat op ${resumesAt}</div>` : ''}${cancelledNote}</td>
-          <td>${subCredits}</td>
+          <td>${subCredits}${creditsNote}</td>
           <td>${periodEnd}</td>
           <td style="text-align:right;">${action}</td>
         </tr>`;
@@ -2275,6 +2282,18 @@
     });
     listEl.querySelectorAll('[data-sub-resume]').forEach(btn => {
       btn.addEventListener('click', () => resumeSubscription(btn.dataset.subResume));
+    });
+    listEl.querySelectorAll('[data-sub-credits]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const input = prompt('Nieuw aantal credits (hele of halve credits, bijv. 3 of 1,5):', String(btn.dataset.current).replace('.', ','));
+        if (input === null) return;
+        const credits = parseFloat(String(input).replace(',', '.'));
+        try {
+          const r = await api('/subscriptions/' + btn.dataset.subCredits + '/credits', { method: 'PATCH', body: JSON.stringify({ credits }) });
+          if (!r.ok) { alert(r.error || 'Aanpassen mislukt.'); return; }
+          loadSubscriptions();
+        } catch { alert('Aanpassen mislukt.'); }
+      });
     });
   }
 

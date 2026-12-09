@@ -1353,6 +1353,19 @@ function pausePayload(resumesAt) {
 }
 
 // PATCH /api/admin/subscriptions/:id/pause  { resumes_at?: 'YYYY-MM-DD' }
+// PATCH /api/admin/subscriptions/:id/credits  { credits } - saldo handmatig instellen
+router.patch('/subscriptions/:id/credits', requireAdmin, async (req, res) => {
+  const id = parseInt(req.params.id);
+  const credits = Number(req.body.credits);
+  if (!id) return res.status(400).json({ error: 'Ongeldig membership.' });
+  if (!Number.isFinite(credits) || credits < 0 || credits > 100 || Math.round(credits * 2) !== credits * 2)
+    return res.status(400).json({ error: 'Vul een aantal credits in van 0 tot 100, in hele of halve credits.' });
+  const updated = await queries.setSubscriptionCredits(id, credits);
+  if (!updated) return res.status(404).json({ error: 'Membership niet gevonden (of Unlimited, die heeft geen teller).' });
+  queries.auditLog({ ...actorOf(req), action: 'subscription_credits_set', target: `subscription:${id}`, detail: `credits -> ${credits}`, ip: req.ip });
+  res.json({ ok: true, credits_remaining: updated.credits_remaining });
+});
+
 router.patch('/subscriptions/:id/pause', requireAdmin, async (req, res) => {
   const sub = await queries.getSubscriptionById(req.params.id);
   if (!sub) return res.status(404).json({ error: 'Subscription not found' });
