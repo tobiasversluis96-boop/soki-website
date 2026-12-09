@@ -575,6 +575,9 @@ process.on('unhandledRejection', (reason) => {
 
 // ─── Start ────────────────────────────────────────────────────────────────────
 initializeDB().then(() => {
+  // Eenmalig: lopende memberships het btw-tarief geven (non-fataal)
+  require('./utils/vat').applyTaxRateToExistingSubscriptions(getPool())
+    .catch(e => console.error('BTW-tarief op memberships mislukt:', e.message));
   app.listen(PORT, () => {
     console.log(`\n🔥 Soki booking server running on http://localhost:${PORT}`);
     console.log(`   Booking:  http://localhost:${PORT}/booking`);

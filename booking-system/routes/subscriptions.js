@@ -65,6 +65,8 @@ router.post('/checkout', requireAuth, async (req, res) => {
         user_id: String(req.user.userId),
         plan_id: String(plan.id),
       },
+      // 9% btw (inclusief) zichtbaar op de maandfacturen
+      default_tax_rates: await require('../utils/vat').membershipTaxRates(),
     },
   });
 
