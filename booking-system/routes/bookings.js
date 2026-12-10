@@ -9,7 +9,7 @@ const { queries, getPool } = require('../db/database');
 const { requireAuth } = require('./auth');
 const { sendBookingConfirmation, sendSelfCancelledEmail } = require('../utils/email');
 const { promoteWaitlist } = require('../utils/waitlist-promote');
-const { refundBookingCharge, cancelOpenIntent } = require('../utils/refunds');
+const { refundBookingCharge, cancelOpenIntent, recordKeptRevenue } = require('../utils/refunds');
 const nlTime = require('../utils/nl-time');
 const { isSpecial, isCustom, noCredits } = require('../utils/special');
 
@@ -435,6 +435,7 @@ router.patch('/:id/cancel', requireAuth, async (req, res) => {
   }
   const refundAmountCents = refund.refundedCents;
   await cancelOpenIntent(claimed);
+  if (refundPct < 100 && payStatus === 'succeeded') await recordKeptRevenue(booking.id, claimed.stripe_payment_intent_id);
 
   // Membercredits terug (naar strippenkaart óf abonnement) - maar binnen 24u
   // vóór de sessie ben je ze kwijt. Credits uit een vorige maand of van een
@@ -552,7 +553,9 @@ router.post('/:id/confirm-member', requireAuth, async (req, res) => {
   // Credits afschrijven + bevestigen via de kanonieke, idempotente helper: die
   // locket de boekingsrij en bevestigt alléén een pending boeking. Een dubbel-
   // klik of een race met de betaalwebhook kan zo nooit dubbel afschrijven.
-  const result = await queries.confirmBookingWithCredits(bookingId, req.user.userId, creditsToUse, null, null, unlimited ? sub.id : null);
+  // paid_cents = 0: er gaat niets via Stripe, dus ook geen omzet (een eerder
+  // aangemaakte, onbetaalde intent mag niet als betaald meetellen)
+  const result = await queries.confirmBookingWithCredits(bookingId, req.user.userId, creditsToUse, null, 0, unlimited ? sub.id : null);
   if (result.insufficient)
     return res.status(400).json({ error: 'Insufficient credits' });
   if (result.already) {
@@ -565,6 +568,8 @@ router.post('/:id/confirm-member', requireAuth, async (req, res) => {
   // plaats van voor niets inwisselen. Mislukt de bevestiging, dan blijft de
   // reservering staan voor de gewone betaling (die rekent met de korting).
   await queries.clearPendingPromo(bookingId);
+  // Eerder gestarte betaalpoging sluiten: anders kan die alsnog betaald worden
+  await require('../utils/refunds').cancelOpenIntent(booking);
 
   // Send confirmation email (non-fatal, atomaire claim tegen dubbel versturen)
   if (await queries.claimConfirmationSend(bookingId)) {

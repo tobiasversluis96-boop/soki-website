@@ -10,10 +10,19 @@ const stripe  = require('stripe')(process.env.STRIPE_SECRET_KEY);
 const { queries } = require('../db/database');
 const { sendBookingConfirmation, sendBookingCancelledEmail, sendBookingMovedEmail } = require('../utils/email');
 const { promoteWaitlist } = require('../utils/waitlist-promote');
-const { refundBookingCharge, cancelOpenIntent } = require('../utils/refunds');
+const { refundBookingCharge, cancelOpenIntent, recordKeptRevenue } = require('../utils/refunds');
+const { bookingRevenueSql } = require('../utils/revenue');
 const { isSpecial, isCustom, noCredits } = require('../utils/special');
 
 const router = express.Router();
+
+// Alle :id-parameters zijn database-id's: iets anders gaf een Postgres-castfout (500)
+for (const param of ['id', 'slotId']) {
+  router.param(param, (req, res, next, value) => {
+    if (!/^\d{1,9}$/.test(String(value))) return res.status(400).json({ error: 'Ongeldig id.' });
+    next();
+  });
+}
 const JWT_SECRET = process.env.JWT_SECRET || 'dev_secret_change_me';
 
 // ─── Admin auth middleware ────────────────────────────────────────────────────
@@ -145,7 +154,7 @@ router.post('/login', async (req, res) => {
 // ─── Audit log ────────────────────────────────────────────────────────────────
 
 router.get('/audit-log', requireAdmin, async (req, res) => {
-  const rows = await queries.getAuditLog(parseInt(req.query.limit) || 200);
+  const rows = await queries.getAuditLog(Math.min(1000, Math.max(1, parseInt(req.query.limit) || 200)));
   res.json(rows);
 });
 
@@ -214,11 +223,12 @@ router.post('/bookings/:id/refund', requireAdmin, async (req, res) => {
 
   const mode = String(req.body.mode || '');
   const kantineCents = Number(booking.kantine_addon_cents) || 0;
-  let refundable;
+  let refundable, chargeAmount;
   try {
     const intent = await stripe.paymentIntents.retrieve(booking.stripe_payment_intent_id, { expand: ['latest_charge'] });
     const charge = intent.latest_charge;
-    refundable = charge && typeof charge === 'object' ? charge.amount - charge.amount_refunded : 0;
+    chargeAmount = charge && typeof charge === 'object' ? charge.amount : 0;
+    refundable = chargeAmount ? Math.min(chargeAmount - charge.amount_refunded, chargeAmount - (Number(booking.refunded_cents) || 0)) : 0;
   } catch (e) {
     return res.status(502).json({ error: 'Kon de betaling niet ophalen bij Stripe: ' + e.message });
   }
@@ -242,12 +252,17 @@ router.post('/bookings/:id/refund', requireAdmin, async (req, res) => {
     return res.status(400).json({ error: 'Kies wat je wilt terugbetalen.' });
   }
 
+  // Eerst in de DB claimen, dan pas Stripe: zo ziet de charge.refunded-webhook
+  // dat dit een bewuste terugbetaling is (geen annulering) en kan een
+  // dubbelklik niet twee keer uitbetalen.
+  const saved = await queries.claimManualRefund(booking.id, amount, removeKantine, chargeAmount);
+  if (!saved) return res.status(409).json({ error: 'Deze terugbetaling is net al verwerkt. Ververs de pagina.' });
   try {
     await stripe.refunds.create({ payment_intent: booking.stripe_payment_intent_id, amount, metadata: { booking_id: String(booking.id), source: 'admin_manual' } });
   } catch (e) {
+    await queries.releaseManualRefund(booking.id, amount, removeKantine && !booking.kantine_refunded);
     return res.status(502).json({ error: 'Terugbetalen via Stripe is mislukt: ' + e.message });
   }
-  const saved = await queries.recordManualRefund(booking.id, amount, removeKantine);
   queries.auditLog({ ...actorOf(req), action: 'booking_refunded', target: `booking:${booking.id}`, detail: `${mode}: ${amount} cents${removeKantine ? ', kantine eraf' : ''}`, ip: req.ip });
   res.json({ ok: true, refunded_cents: amount, total_refunded_cents: saved ? saved.refunded_cents : amount, kantine_removed: removeKantine });
 });
@@ -274,6 +289,8 @@ router.patch('/bookings/:id/cancel', requireAdmin, async (req, res) => {
   const refund = wantRefund ? await refundBookingCharge(claimed, 100) : { refunded: false, refundedCents: 0, alreadyRefunded: false, failed: false };
   const refunded = refund.refunded, refundFailed = refund.failed, alreadyRefunded = refund.alreadyRefunded, refundedCents = refund.refundedCents;
   await cancelOpenIntent(claimed);
+  // Zonder refund (no-show) houdt SOKI het geld: telt mee als omzet
+  if (!wantRefund && payStatus === 'succeeded') await recordKeptRevenue(booking.id, claimed.stripe_payment_intent_id);
 
   let creditsRestored = 0;
   let giftRestored = null;
@@ -289,9 +306,11 @@ router.patch('/bookings/:id/cancel', requireAdmin, async (req, res) => {
 
   queries.auditLog({ ...actorOf(req), action: 'booking_cancelled', target: `booking:${req.params.id}`, detail: refunded ? `refunded ${refundedCents} cents` : (creditsRestored ? `${creditsRestored} credits restored` : (wantRefund ? 'no refund' : 'no refund (admin choice)')), ip: req.ip });
 
+  let emailed = true;
   try {
     await sendBookingCancelledEmail(booking, { refunded, refundedCents, creditsRestored, sessionCancelled: false });
   } catch (e) {
+    emailed = false;
     console.error('Cancellation email failed (non-fatal):', e.message);
   }
 
@@ -299,6 +318,7 @@ router.patch('/bookings/:id/cancel', requireAdmin, async (req, res) => {
 
   res.json({
     ok: true,
+    emailed,
     refunded,
     refund_failed: refundFailed,
     already_refunded: alreadyRefunded,
@@ -424,6 +444,18 @@ router.get('/slots', requireStaff('slots'), async (req, res) => {
   res.json(slots);
 });
 
+// Datum 'YYYY-MM-DD' en tijden 'HH:MM': één slot met een ander formaat liet
+// de analytics-queries (ts.date::date, SUBSTRING(start_time)) crashen
+function slotTimesError(date, start, end) {
+  const d = String(date || ''), a = String(start || ''), b = String(end || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d + 'T00:00:00Z')))
+    return 'Ongeldige datum (verwacht JJJJ-MM-DD).';
+  const time = /^([01]\d|2[0-3]):[0-5]\d(:00)?$/;
+  if (!time.test(a) || !time.test(b)) return 'Ongeldige tijd (verwacht UU:MM).';
+  if (b.slice(0, 5) <= a.slice(0, 5)) return 'De eindtijd moet na de begintijd liggen.';
+  return null;
+}
+
 router.post('/slots/bulk', requireAdmin, async (req, res) => {
   const { slots } = req.body;
   if (!Array.isArray(slots) || !slots.length)
@@ -443,6 +475,8 @@ router.post('/slots/bulk', requireAdmin, async (req, res) => {
   const typesById = new Map((await queries.getAllSessionTypes()).map(t => [t.id, t]));
   for (const s of slots) {
     try {
+      const timesError = slotTimesError(s.date, s.start_time, s.end_time);
+      if (timesError) throw new Error(timesError);
       // Custom types (bijv. massage) lopen naast de sauna: geen overlapcheck
       const overlap = isCustom(typesById.get(parseInt(s.session_type_id))) ? null
         : await queries.findOverlappingSlot(s.date, s.start_time, s.end_time);
@@ -468,6 +502,8 @@ router.post('/slots', requireAdmin, async (req, res) => {
   const { session_type_id, date, start_time, end_time, max_capacity, notes, price_cents, is_private, artist } = req.body;
   if (!session_type_id || !date || !start_time || !end_time)
     return res.status(400).json({ error: 'session_type_id, date, start_time, end_time are required' });
+  const createTimesError = slotTimesError(date, start_time, end_time);
+  if (createTimesError) return res.status(400).json({ error: createTimesError });
   if (is_private && (!max_capacity || !price_cents || price_cents <= 0))
     return res.status(400).json({ error: 'Privéverhuur vereist aantal personen en een totaalprijs boven €0.' });
   if (artist && String(artist).length > 100)
@@ -497,6 +533,8 @@ router.put('/slots/:id', requireAdmin, async (req, res) => {
   const { session_type_id, date, start_time, end_time, max_capacity, notes, price_cents, is_private, artist } = req.body;
   if (!date || !start_time || !end_time)
     return res.status(400).json({ error: 'date, start_time, end_time are required' });
+  const updateTimesError = slotTimesError(date, start_time, end_time);
+  if (updateTimesError) return res.status(400).json({ error: updateTimesError });
   if (session_type_id !== undefined && session_type_id !== null) {
     const types = await queries.getSessionTypes();
     if (!types.some(t => t.id === parseInt(session_type_id)))
@@ -905,31 +943,30 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
       FROM (
         SELECT
           TO_CHAR(ts.date::date, 'IYYY-"W"IW') AS week,
-          CASE WHEN b.stripe_payment_intent_id IS NULL THEN 0
-               WHEN b.credits_used > 0 THEN COALESCE(b.paid_cents, b.kantine_addon_cents, 0) - b.refunded_cents
-               ELSE b.total_cents - b.refunded_cents END AS revenue_cents,
-          1 AS bookings
+          ${bookingRevenueSql('b')} AS revenue_cents,
+          CASE WHEN b.status = 'confirmed' THEN 1 ELSE 0 END AS bookings
         FROM bookings b
         JOIN time_slots ts ON ts.id = b.time_slot_id
-        WHERE b.status = 'confirmed'
-          AND ts.date >= TO_CHAR(CURRENT_DATE - INTERVAL '11 weeks', 'YYYY-MM-DD')
+        WHERE b.status IN ('confirmed', 'cancelled')
+          AND ts.date >= TO_CHAR(DATE_TRUNC('week', CURRENT_DATE - INTERVAL '11 weeks'), 'YYYY-MM-DD')
+          AND ts.date <= TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD')
         UNION ALL
         SELECT
-          TO_CHAR(g.created_at::date, 'IYYY-"W"IW') AS week,
+          TO_CHAR((g.created_at AT TIME ZONE 'Europe/Amsterdam')::date, 'IYYY-"W"IW') AS week,
           g.initial_amount_cents AS revenue_cents,
           0 AS bookings
         FROM gift_cards g
-        WHERE g.stripe_payment_intent_id IS NOT NULL
-          AND g.created_at >= CURRENT_DATE - INTERVAL '11 weeks'
+        WHERE g.stripe_payment_intent_id IS NOT NULL AND g.refunded_at IS NULL
+          AND g.created_at >= DATE_TRUNC('week', CURRENT_DATE - INTERVAL '11 weeks')
         UNION ALL
         SELECT
-          TO_CHAR(p.created_at::date, 'IYYY-"W"IW') AS week,
+          TO_CHAR((p.created_at AT TIME ZONE 'Europe/Amsterdam')::date, 'IYYY-"W"IW') AS week,
           p.price_cents AS revenue_cents,
           0 AS bookings
         FROM punch_passes p
         WHERE p.stripe_payment_intent_id IS NOT NULL
           AND p.refunded_at IS NULL
-          AND p.created_at >= CURRENT_DATE - INTERVAL '11 weeks'
+          AND p.created_at >= DATE_TRUNC('week', CURRENT_DATE - INTERVAL '11 weeks')
       ) x
       GROUP BY week
       ORDER BY week
@@ -965,32 +1002,39 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
       SELECT
         EXTRACT(DOW FROM ts.date::date)::int AS dow,
         SUBSTRING(ts.start_time, 1, 2)::int AS hour,
-        COUNT(b.id)::int AS bookings
+        SUM(b.group_size)::int AS bookings
       FROM bookings b
       JOIN time_slots ts ON ts.id = b.time_slot_id
-      WHERE b.status != 'cancelled'
+      JOIN session_types st ON st.id = ts.session_type_id
+      WHERE b.status = 'confirmed' AND NOT COALESCE(st.is_custom, FALSE)
         AND ts.date >= TO_CHAR(CURRENT_DATE - INTERVAL '90 days', 'YYYY-MM-DD')
+        AND ts.date <= TO_CHAR(CURRENT_DATE + INTERVAL '30 days', 'YYYY-MM-DD')
       GROUP BY dow, hour
       ORDER BY dow, hour
     `),
 
     // 4. New vs returning customers per month (last 6 months)
     pool.query(`
-      WITH first_bookings AS (
-        SELECT user_id, MIN(created_at) AS first_booking_at
-        FROM bookings WHERE status != 'cancelled'
-        GROUP BY user_id
+      -- Unieke klanten per maand (niet boekingen), alleen bevestigde
+      -- saunaboekingen (geen custom types zoals massage), NL-tijd
+      WITH sauna AS (
+        SELECT b.user_id, DATE_TRUNC('month', b.created_at AT TIME ZONE 'Europe/Amsterdam') AS m
+        FROM bookings b
+        JOIN time_slots ts ON ts.id = b.time_slot_id
+        JOIN session_types st ON st.id = ts.session_type_id
+        WHERE b.status = 'confirmed' AND NOT COALESCE(st.is_custom, FALSE)
+      ),
+      first_bookings AS (
+        SELECT user_id, MIN(m) AS first_m FROM sauna GROUP BY user_id
       ),
       monthly AS (
-        SELECT
-          TO_CHAR(DATE_TRUNC('month', b.created_at), 'YYYY-MM') AS month,
-          b.user_id,
-          CASE WHEN DATE_TRUNC('month', b.created_at) = DATE_TRUNC('month', fb.first_booking_at)
-               THEN 'new' ELSE 'returning' END AS customer_type
-        FROM bookings b
-        JOIN first_bookings fb ON fb.user_id = b.user_id
-        WHERE b.status != 'cancelled'
-          AND b.created_at >= CURRENT_DATE - INTERVAL '6 months'
+        SELECT DISTINCT
+          TO_CHAR(s.m, 'YYYY-MM') AS month,
+          s.user_id,
+          CASE WHEN s.m = fb.first_m THEN 'new' ELSE 'returning' END AS customer_type
+        FROM sauna s
+        JOIN first_bookings fb ON fb.user_id = s.user_id
+        WHERE s.m >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Europe/Amsterdam') - INTERVAL '5 months')
       )
       SELECT
         month,
@@ -1041,7 +1085,11 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
         COUNT(*) FILTER (WHERE b.status = 'cancelled')::int AS cancelled,
         COUNT(*)::int AS total
       FROM bookings b
-      WHERE b.created_at >= CURRENT_DATE - INTERVAL '6 months'
+      JOIN time_slots ts ON ts.id = b.time_slot_id
+      JOIN session_types st ON st.id = ts.session_type_id
+      WHERE b.created_at >= DATE_TRUNC('month', CURRENT_DATE - INTERVAL '5 months')
+        AND NOT COALESCE(st.is_custom, FALSE)
+        AND b.status IN ('confirmed', 'cancelled')
         AND COALESCE(b.cancel_reason, '') <> 'unpaid'
       GROUP BY month
       ORDER BY month
@@ -1053,26 +1101,24 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
       FROM (
         SELECT
           TO_CHAR(DATE_TRUNC('month', ts.date::date), 'YYYY-MM') AS month,
-          CASE WHEN b.stripe_payment_intent_id IS NULL THEN 0
-               WHEN b.credits_used > 0 THEN COALESCE(b.paid_cents, b.kantine_addon_cents, 0) - b.refunded_cents
-               ELSE b.total_cents - b.refunded_cents END AS revenue_cents,
-          1 AS bookings
+          ${bookingRevenueSql('b')} AS revenue_cents,
+          CASE WHEN b.status = 'confirmed' THEN 1 ELSE 0 END AS bookings
         FROM bookings b
         JOIN time_slots ts ON ts.id = b.time_slot_id
-        WHERE b.status = 'confirmed'
+        WHERE b.status IN ('confirmed', 'cancelled')
           AND ts.date >= TO_CHAR(DATE_TRUNC('month', CURRENT_DATE - INTERVAL '11 months'), 'YYYY-MM-DD')
           AND ts.date < TO_CHAR(DATE_TRUNC('month', CURRENT_DATE + INTERVAL '1 month'), 'YYYY-MM-DD')
         UNION ALL
         SELECT
-          TO_CHAR(DATE_TRUNC('month', g.created_at), 'YYYY-MM') AS month,
+          TO_CHAR(DATE_TRUNC('month', g.created_at AT TIME ZONE 'Europe/Amsterdam'), 'YYYY-MM') AS month,
           g.initial_amount_cents AS revenue_cents,
           0 AS bookings
         FROM gift_cards g
-        WHERE g.stripe_payment_intent_id IS NOT NULL
+        WHERE g.stripe_payment_intent_id IS NOT NULL AND g.refunded_at IS NULL
           AND g.created_at >= DATE_TRUNC('month', CURRENT_DATE - INTERVAL '11 months')
         UNION ALL
         SELECT
-          TO_CHAR(DATE_TRUNC('month', p.created_at), 'YYYY-MM') AS month,
+          TO_CHAR(DATE_TRUNC('month', p.created_at AT TIME ZONE 'Europe/Amsterdam'), 'YYYY-MM') AS month,
           p.price_cents AS revenue_cents,
           0 AS bookings
         FROM punch_passes p
@@ -1103,16 +1149,15 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
     WITH nl AS (SELECT (NOW() AT TIME ZONE 'Europe/Amsterdam')::date AS today),
     booking_rev AS (
       SELECT ts.date::date AS d,
-             SUM(CASE WHEN b.credits_used > 0 THEN COALESCE(b.paid_cents, b.kantine_addon_cents, 0)
-                      ELSE b.total_cents END - b.refunded_cents)::bigint AS cents
+             SUM(${bookingRevenueSql('b')})::bigint AS cents
       FROM bookings b
       JOIN time_slots ts ON ts.id = b.time_slot_id
-      WHERE b.status = 'confirmed' AND b.stripe_payment_intent_id IS NOT NULL
+      WHERE b.status IN ('confirmed', 'cancelled') AND b.stripe_payment_intent_id IS NOT NULL
       GROUP BY ts.date::date
     ),
     sales AS (
       SELECT (g.created_at AT TIME ZONE 'Europe/Amsterdam')::date AS d, g.initial_amount_cents::bigint AS cents
-      FROM gift_cards g WHERE g.stripe_payment_intent_id IS NOT NULL
+      FROM gift_cards g WHERE g.stripe_payment_intent_id IS NOT NULL AND g.refunded_at IS NULL
       UNION ALL
       SELECT (p.created_at AT TIME ZONE 'Europe/Amsterdam')::date, p.price_cents::bigint
       FROM punch_passes p WHERE p.stripe_payment_intent_id IS NOT NULL AND p.refunded_at IS NULL
@@ -1356,7 +1401,9 @@ function pausePayload(resumesAt) {
 // PATCH /api/admin/subscriptions/:id/credits  { credits } - saldo handmatig instellen
 router.patch('/subscriptions/:id/credits', requireAdmin, async (req, res) => {
   const id = parseInt(req.params.id);
-  const credits = Number(req.body.credits);
+  // null/'' niet als 0 laten tellen: een leeg veld zou het saldo wissen
+  const raw = req.body.credits;
+  const credits = raw === null || raw === undefined || String(raw).trim() === '' ? NaN : Number(raw);
   if (!id) return res.status(400).json({ error: 'Ongeldig membership.' });
   if (!Number.isFinite(credits) || credits < 0 || credits > 100 || Math.round(credits * 2) !== credits * 2)
     return res.status(400).json({ error: 'Vul een aantal credits in van 0 tot 100, in hele of halve credits.' });
@@ -1482,7 +1529,9 @@ router.post('/walkin/book', requireAdmin, async (req, res) => {
 
   // Privéverhuur: price_cents is de totaalprijs, niet per persoon
   const totalCents = payment_mode === 'free' ? 0 : (slot.is_private ? slot.price_cents : slot.price_cents * group_size);
-  const holdMinutes = payment_mode === 'stripe_qr' ? 15 : 0;
+  // Gelijk aan de geldigheid van de Checkout-link (Stripe-minimum 30 min): wie
+  // de link nog kan betalen, moet ook nog een plek hebben
+  const holdMinutes = payment_mode === 'stripe_qr' ? 30 : 0;
 
   let booking;
   try {
@@ -1541,7 +1590,7 @@ router.post('/walkin/book', requireAdmin, async (req, res) => {
       status: 'pending',
       payment_mode: 'stripe_qr',
       checkout_url: session.url,
-      hold_until: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      hold_until: new Date(Date.now() + holdMinutes * 60 * 1000).toISOString(),
     });
   } catch (err) {
     console.error('Stripe checkout create failed:', err.message);

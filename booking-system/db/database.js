@@ -418,6 +418,9 @@ async function initializeDB() {
   // refunded_cents gaat van de omzet af; kantine_refunded haalt het diner uit
   // de Kantine-aantallen en maakt de combi-QR ongeldig.
   await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS refunded_cents INTEGER NOT NULL DEFAULT 0');
+  // Wat SOKI houdt van een geannuleerde boeking (deelrefund of no-show): telt
+  // als omzet, zie utils/refunds.js recordKeptRevenue
+  await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS kept_cents INTEGER NOT NULL DEFAULT 0');
   await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS kantine_refunded BOOLEAN NOT NULL DEFAULT FALSE');
   await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS reminder_sent BOOLEAN DEFAULT FALSE');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS first_visit_thanks_sent BOOLEAN DEFAULT FALSE');
@@ -722,6 +725,8 @@ async function initializeDB() {
     created_at               TIMESTAMPTZ DEFAULT NOW(),
     expires_at               TIMESTAMPTZ NOT NULL
   )`);
+  // Volledig terugbetaalde cadeaubon: telt niet meer als verkoop
+  await pool.query('ALTER TABLE gift_cards ADD COLUMN IF NOT EXISTS refunded_at TIMESTAMPTZ');
 
   // Aufguss-logboek: welke opgieting (Lukes nummering) er bij een Aufguss-slot
   // is gedaan/gepland. Puur intern - komt nooit in publieke endpoints.
@@ -1174,13 +1179,35 @@ const queries = {
   },
 
   // Losse terugbetaling (admin) vastleggen; removeKantine haalt het diner eraf
-  recordManualRefund: async (bookingId, cents, removeKantine) => {
+  // Atomair vastleggen vóór de Stripe-call: een dubbelklik of tweede tabblad
+  // kan zo niet twee keer terugbetalen (totaal nooit boven maxCents, het diner
+  // maar één keer). Geeft null als de claim niet (meer) past.
+  claimManualRefund: async (bookingId, cents, removeKantine, maxCents) => {
     const { rows } = await pool.query(
       `UPDATE bookings SET refunded_cents = refunded_cents + $2,
               kantine_refunded = kantine_refunded OR ($3 AND kantine_addon_cents > 0)
-        WHERE id = $1 RETURNING refunded_cents, kantine_refunded`,
-      [bookingId, cents, !!removeKantine]);
+        WHERE id = $1 AND status = 'confirmed'
+          AND refunded_cents + $2 <= $4
+          AND NOT ($3 AND kantine_refunded)
+        RETURNING refunded_cents, kantine_refunded`,
+      [bookingId, cents, !!removeKantine, maxCents]);
     return rows[0] || null;
+  },
+
+  // Refund uit het Stripe-dashboard op een boeking die blijft staan: het
+  // totaal dat Stripe meldt overnemen (idempotent, nooit omlaag)
+  syncStripeRefund: async (bookingId, amountRefunded) => {
+    await pool.query('UPDATE bookings SET refunded_cents = GREATEST(refunded_cents, $2) WHERE id = $1',
+      [bookingId, Number(amountRefunded) || 0]);
+  },
+
+  // Terugdraaien als Stripe de refund weigert
+  releaseManualRefund: async (bookingId, cents, kantineClaimed) => {
+    await pool.query(
+      `UPDATE bookings SET refunded_cents = GREATEST(0, refunded_cents - $2),
+              kantine_refunded = CASE WHEN $3 THEN FALSE ELSE kantine_refunded END
+        WHERE id = $1`,
+      [bookingId, cents, !!kantineClaimed]);
   },
 
   // Atomair: alleen de eerste verzilvering slaagt (voorkomt dubbel gebruik bij Kantine)
@@ -2445,7 +2472,7 @@ const queries = {
   revokeGiftCardByPaymentIntent: async (paymentIntentId) => {
     const { rows } = await pool.query(`
       UPDATE gift_cards
-      SET remaining_amount_cents = 0, status = 'expired'
+      SET remaining_amount_cents = 0, status = 'expired', refunded_at = NOW()
       WHERE stripe_payment_intent_id = $1 AND status IN ('active', 'depleted') RETURNING *
     `, [paymentIntentId]);
     return rows[0] || null;
@@ -2946,14 +2973,12 @@ const queries = {
     const [total, confirmed, revenue, giftRevenue, punchRevenue, perType, perWeek, avgGroup, cancelRate, optIns, buddyStats] = await Promise.all([
       pool.query("SELECT COUNT(*)::int AS n FROM bookings WHERE status != 'cancelled'"),
       pool.query("SELECT COUNT(*)::int AS n FROM bookings WHERE status = 'confirmed'"),
-      // Alleen echt via Stripe betaalde boekingen; credits/cadeaubon-boekingen zijn geen kasomzet.
-      // Hybride creditsboeking: alleen het via Stripe betaalde deel (paid_cents) telt;
-      // oudere hybride boekingen zonder paid_cents vallen terug op het dinerbedrag.
+      // Alleen echt via Stripe betaalde boekingen, zie utils/revenue.js
       pool.query(`
-        SELECT COALESCE(SUM(CASE WHEN credits_used > 0 THEN COALESCE(paid_cents, kantine_addon_cents, 0) ELSE total_cents END - refunded_cents), 0)::int AS n
-        FROM bookings WHERE status = 'confirmed' AND stripe_payment_intent_id IS NOT NULL
+        SELECT COALESCE(SUM(${require('../utils/revenue').bookingRevenueSql('b')}), 0)::int AS n
+        FROM bookings b WHERE b.status IN ('confirmed', 'cancelled') AND b.stripe_payment_intent_id IS NOT NULL
       `),
-      pool.query('SELECT COALESCE(SUM(initial_amount_cents),0)::int AS n FROM gift_cards WHERE stripe_payment_intent_id IS NOT NULL'),
+      pool.query('SELECT COALESCE(SUM(initial_amount_cents),0)::int AS n FROM gift_cards WHERE stripe_payment_intent_id IS NOT NULL AND refunded_at IS NULL'),
       pool.query('SELECT COALESCE(SUM(price_cents),0)::int AS n FROM punch_passes WHERE stripe_payment_intent_id IS NOT NULL AND refunded_at IS NULL'),
       pool.query(`
         SELECT st.name, COUNT(b.id)::int AS count

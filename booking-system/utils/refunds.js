@@ -58,6 +58,7 @@ async function refundLatePayment(booking, intent) {
   const received = intent.amount_received || intent.amount || 0;
   if (!(pct > 0) || !(received > 0)) {
     console.log(`Booking #${booking.id}: late betaling op geannuleerde boeking, refundpercentage ${pct}% - geen refund`);
+    await recordKeptRevenue(booking.id, intent.id);
     return { refunded: false, refundedCents: 0 };
   }
   const refundedCents = pct >= 100 ? received : Math.floor(received * pct / 100);
@@ -66,6 +67,7 @@ async function refundLatePayment(booking, intent) {
   try {
     await stripe.refunds.create(args);
     console.log(`✓ Booking #${booking.id}: late betaling terugbetaald (${pct}%, ${refundedCents} cents)`);
+    if (pct < 100) await recordKeptRevenue(booking.id, intent.id);
     return { refunded: true, refundedCents };
   } catch (err) {
     if (err.code === 'charge_already_refunded') return { refunded: false, refundedCents: 0 };
@@ -74,4 +76,22 @@ async function refundLatePayment(booking, intent) {
   }
 }
 
-module.exports = { refundBookingCharge, cancelOpenIntent, refundLatePayment };
+// Na een annulering zonder (volledige) refund het bedrag dat SOKI houdt als
+// omzet vastleggen (bookings.kept_cents): geannuleerde boekingen vallen verder
+// buiten alle omzetcijfers. Rekent vanuit de charge zelf, dus eerdere
+// handmatige deelrefunds tellen vanzelf mee. Non-fataal.
+async function recordKeptRevenue(bookingId, intentId) {
+  if (!intentId || !String(intentId).startsWith('pi_')) return;
+  try {
+    const intent = await stripe.paymentIntents.retrieve(intentId, { expand: ['latest_charge'] });
+    const charge = intent.latest_charge;
+    if (intent.status !== 'succeeded' || !charge || typeof charge !== 'object') return;
+    const kept = Math.max(0, charge.amount - charge.amount_refunded);
+    const { getPool } = require('../db/database');
+    await getPool().query('UPDATE bookings SET kept_cents = $2 WHERE id = $1', [bookingId, kept]);
+  } catch (err) {
+    console.error(`Kept revenue for booking #${bookingId} not recorded:`, err.message);
+  }
+}
+
+module.exports = { refundBookingCharge, cancelOpenIntent, refundLatePayment, recordKeptRevenue };

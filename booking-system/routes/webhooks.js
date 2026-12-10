@@ -414,8 +414,21 @@ router.post('/stripe', express.raw({ type: 'application/json' }), async (req, re
       // Note: 'charge.refunded' must be enabled in Stripe Dashboard webhook settings
       case 'charge.refunded': {
         const charge = event.data.object;
-        // Alleen bij een vólledige refund (charge.refunded = true) actie ondernemen
-        if (!charge.payment_intent || !charge.refunded) break;
+        if (!charge.payment_intent) break;
+
+        // Terugbetaling via het admin panel ("Terugbetalen") is al in de DB
+        // vastgelegd vóór de Stripe-call: dat is een bewuste refund zonder
+        // annulering. Een refund in het Stripe-dashboard die de boeking laat
+        // staan (deelrefund of sessie al geweest) gaat wel van de omzet af.
+        const refundedBooking = await queries.getBookingByPaymentIntent(charge.payment_intent);
+        const viaAdmin = refundedBooking && Number(refundedBooking.refunded_cents) >= charge.amount_refunded;
+        const refundedUpcoming = refundedBooking && require('../utils/nl-time').hoursUntil(refundedBooking.date, refundedBooking.start_time) > 0;
+        if (refundedBooking && refundedBooking.status === 'confirmed' && !viaAdmin && (!charge.refunded || !refundedUpcoming)) {
+          await queries.syncStripeRefund(refundedBooking.id, charge.amount_refunded);
+        }
+
+        // Verder alleen bij een vólledige refund (charge.refunded = true)
+        if (!charge.refunded) break;
         const revoked = await queries.revokePunchPassByPaymentIntent(charge.payment_intent);
         if (revoked) console.log(`✓ Punch pass #${revoked.id} ingetrokken na volledige refund (intent ${charge.payment_intent})`);
         const giftRevoked = await queries.revokeGiftCardByPaymentIntent(charge.payment_intent);
@@ -425,8 +438,8 @@ router.post('/stripe', express.raw({ type: 'application/json' }), async (req, re
         // mee annuleren, anders blijft de plek bezet zonder dat iemand het ziet.
         // Alleen voor sessies die nog moeten komen: een coulance-refund van
         // een bezochte sessie is geen annulering.
-        const booking = await queries.getBookingByPaymentIntent(charge.payment_intent);
-        const upcoming = booking && require('../utils/nl-time').hoursUntil(booking.date, booking.start_time) > 0;
+        const booking = viaAdmin ? null : refundedBooking;
+        const upcoming = refundedUpcoming;
         if (booking && booking.status !== 'cancelled' && !upcoming) {
           queries.auditLog({ actor_type: 'system', action: 'booking_refunded', target: `booking:${booking.id}`, detail: `refund via Stripe-dashboard (${charge.amount_refunded} cents), sessie al geweest - boeking blijft staan` });
         }

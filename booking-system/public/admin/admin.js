@@ -32,6 +32,14 @@
     });
   }
 
+  // Zoals api(), maar gooit bij een foutantwoord ({error}): voor acties waar
+  // de UI anders "gelukt" meldt terwijl de server iets weigerde (403/400/500)
+  async function apiOk(path, opts) {
+    const res = await api(path, opts);
+    if (res && res.error) throw new Error(res.error);
+    return res;
+  }
+
   function formatEur(cents) {
     return '€' + (cents / 100).toFixed(2).replace('.', ',');
   }
@@ -51,6 +59,11 @@
   // Escape ALL user-controlled values before interpolating into innerHTML (XSS)
   function escapeHtml(s) {
     return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  // 'YYYY-MM-DD' in Nederlandse tijd (toISOString is UTC: rond middernacht een dag/maand ernaast)
+  function nlDate(d) {
+    return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Amsterdam' }).format(d);
   }
 
   function formatDate(dateStr) {
@@ -81,17 +94,22 @@
     const btn = e.target.querySelector('button[type=submit]');
     btn.disabled = true;
 
-    const res = await fetch('/api/admin/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email:    document.getElementById('admin-email').value.trim(),
-        password: document.getElementById('admin-password').value,
-      }),
-    }).then(r => r.json());
-
-    btn.disabled = false;
-    if (res.error) { err.textContent = res.error; return; }
+    let res;
+    try {
+      res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email:    document.getElementById('admin-email').value.trim(),
+          password: document.getElementById('admin-password').value,
+        }),
+      }).then(r => r.json());
+    } catch {
+      res = { error: 'Inloggen lukt nu niet. Controleer je verbinding en probeer het opnieuw.' };
+    } finally {
+      btn.disabled = false;
+    }
+    if (res.error) { err.textContent = res.error === 'Invalid credentials' ? 'Onjuist e-mailadres of wachtwoord.' : res.error; return; }
     adminToken       = res.token;
     isAdminUser      = res.type !== 'staff';
     staffPermissions = res.permissions || [];
@@ -117,7 +135,9 @@
     const btn = this;
     let url;
     try {
-      url = (await api('/kantine-link')).url;
+      const r = await api('/kantine-link');
+      if (r.error || !r.url) throw new Error(r.error || 'geen link ontvangen');
+      url = r.url;
     } catch (e) {
       alert('Link ophalen mislukt: ' + (e.message || 'onbekende fout'));
       return;
@@ -137,14 +157,20 @@
   function applyPermissions() {
     document.querySelectorAll('.nav-item[data-view]').forEach(btn => {
       const view = btn.dataset.view;
-      if (['staff', 'generate', 'giftcards', 'discounts', 'walkin', 'subscriptions'].includes(view)) {
+      if (['generate', 'giftcards', 'discounts', 'walkin', 'subscriptions'].includes(view)) {
         btn.style.display = isAdminUser ? '' : 'none'; return;
       }
+      // Medewerkers: alleen het eigen-wachtwoordblok onder "Medewerkers"
+      if (view === 'staff') { btn.style.display = ''; return; }
       const perm = PERM_NAV[view];
       btn.style.display = (!perm || hasPermission(perm)) ? '' : 'none';
     });
     const addSlotBtn = document.getElementById('add-slot-btn');
     if (addSlotBtn) addSlotBtn.style.display = isAdminUser ? '' : 'none';
+    const kantineCard = document.getElementById('kantine-link-copy');
+    if (kantineCard) kantineCard.closest('.table-card').style.display = isAdminUser ? '' : 'none';
+    const ownPw = document.getElementById('change-own-pw-section');
+    if (ownPw) ownPw.style.display = isAdminUser ? 'none' : '';
     // Show user name in topbar for staff
     const payload = parseJwt(adminToken);
     const nameEl = document.getElementById('topbar-user-name');
@@ -213,7 +239,8 @@
     if (name === 'customers') loadCustomers();
     if (name === 'generate')  loadGenerate();
     if (name === 'messages')  loadMessages();
-    if (name === 'walkin')        resetWalkin();
+    // Een lopende QR-betaling niet wissen bij even wisselen van scherm
+    if (name === 'walkin' && !walkinPollTimer) resetWalkin();
     if (name === 'subscriptions') { loadSubscriptions(); loadPunchBundles(); loadPunchPasses(); }
     if (name === 'giftcards')     loadGiftCards();
     if (name === 'discounts')     loadDiscounts();
@@ -305,7 +332,7 @@
 
     // ── Stat cards (row 1) ──
     const totalMembers = enhanced.subscriptionPlans.reduce((s, p) => s + p.active_count, 0);
-    const nowMonth   = new Date().toISOString().slice(0, 7);
+    const nowMonth   = nlDate(new Date()).slice(0, 7);
     const monthEntry = (enhanced.revenuePerMonth || []).find(m => m.month === nowMonth);
     const monthRev   = monthEntry ? monthEntry.revenue_cents : 0;
     const proj       = enhanced.currentMonthProjection;
@@ -371,7 +398,7 @@
     if (projection && projection.projected_cents > 0) allValues.push(projection.projected_cents);
     const maxRev = Math.max(...allValues, 1);
 
-    const currentMonth = new Date().toISOString().slice(0, 7); // YYYY-MM
+    const currentMonth = nlDate(new Date()).slice(0, 7); // YYYY-MM
 
     const cols = months.map(m => {
       const isCurrent = m.month === currentMonth;
@@ -552,8 +579,16 @@
   }
 
   // ─── Bookings ─────────────────────────────────────────────────────────────
+  let bookingsReq = 0;
   async function loadBookings() {
-    const from   = document.getElementById('filter-from').value;
+    // Standaard vanaf vandaag: zonder filter kwamen alle boekingen ooit binnen,
+    // oudste eerst. Leegmaken van het veld toont weer alles.
+    const fromEl = document.getElementById('filter-from');
+    if (!fromEl.dataset.defaulted) {
+      fromEl.dataset.defaulted = '1';
+      if (!fromEl.value) fromEl.value = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Amsterdam' }).format(new Date());
+    }
+    const from   = fromEl.value;
     const to     = document.getElementById('filter-to').value;
     const status = document.getElementById('filter-status').value;
 
@@ -590,9 +625,16 @@
       });
     }
 
-    const bookings = await api('/bookings' + qs);
+    const reqId = ++bookingsReq;
+    let bookings;
+    try { bookings = await api('/bookings' + qs); } catch { return; }
+    if (reqId !== bookingsReq) return;
     const tbody = document.getElementById('bookings-table-body');
 
+    if (!Array.isArray(bookings)) {
+      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:#C62828;padding:24px">' + escapeHtml((bookings && bookings.error) || 'Fout bij laden van boekingen.') + '</td></tr>';
+      return;
+    }
     if (!bookings.length) {
       tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:24px">Geen boekingen gevonden.</td></tr>';
       return;
@@ -834,7 +876,14 @@
     const withRefund = await showRefundChoice(id);
     if (withRefund === null) return;
     (async () => {
-        const r = await api('/bookings/' + id + '/cancel', { method: 'PATCH', body: JSON.stringify({ refund: withRefund }) });
+        let r;
+        try {
+          r = await apiOk('/bookings/' + id + '/cancel', { method: 'PATCH', body: JSON.stringify({ refund: withRefund }) });
+        } catch (e) {
+          alert('Annuleren mislukt: ' + (e.message === 'Booking is already cancelled' ? 'deze boeking is al geannuleerd.' : e.message));
+          loadBookings();
+          return;
+        }
         const parts = [];
         if (r.refunded) parts.push(formatEur(r.refunded_cents) + ' teruggestort via Stripe');
         if (r.already_refunded) parts.push('betaling was al eerder terugbetaald via Stripe');
@@ -843,7 +892,7 @@
         if (r.refund_skipped) parts.push('zonder terugbetaling (op jouw keuze)');
         if (Number(r.credits_restored) > 0) parts.push(Number(r.credits_restored) + ' credit(s) teruggezet');
         if (Number(r.gift_restored_cents) > 0) parts.push(formatEur(r.gift_restored_cents) + ' teruggezet op cadeaubon');
-        alert('Boeking geannuleerd. ' + (parts.length ? parts.join(' · ') + '.' : 'Geen terugbetaling van toepassing (geen online betaling).') + ' De klant heeft een mail ontvangen.');
+        alert('Boeking geannuleerd. ' + (parts.length ? parts.join(' · ') + '.' : 'Geen terugbetaling van toepassing (geen online betaling).') + (r.emailed === false ? ' ⚠️ De annuleringsmail kon niet worden verstuurd.' : ' De klant heeft een mail ontvangen.'));
         loadBookings();
     })();
   };
@@ -1230,6 +1279,8 @@
   })();
 
   let scheduleUsers = {};
+  let scheduleCheckins = {};   // bookingId -> { size, checked } voor de ingecheckt-teller
+  let scheduleReq = 0;         // alleen het laatst opgevraagde rooster renderen
   let notesContext  = 'customers';
 
   // Dagnotitie: admin kan schrijven, personeel met rooster-toegang leest mee
@@ -1253,7 +1304,7 @@
         const status = document.getElementById('schedule-note-status');
         status.textContent = 'Opslaan…';
         try {
-          await api('/schedule-note', { method: 'PUT', body: JSON.stringify({ date, note: text }) });
+          await apiOk('/schedule-note', { method: 'PUT', body: JSON.stringify({ date, note: text }) });
           status.textContent = text.trim() ? 'Opgeslagen ✓' : 'Notitie verwijderd ✓';
         } catch {
           status.textContent = 'Opslaan mislukt - probeer het opnieuw';
@@ -1275,6 +1326,7 @@
     const summaryEl = document.getElementById('schedule-summary');
     slotsEl.innerHTML = '<div class="loading">Laden…</div>';
     summaryEl.innerHTML = '';
+    const reqId = ++scheduleReq;
 
     let rows, noteRow;
     try {
@@ -1283,7 +1335,13 @@
         api('/schedule-note?date=' + date).catch(() => null),
       ]);
     } catch {
-      slotsEl.innerHTML = '<p style="color:#C62828">Fout bij laden.</p>';
+      if (reqId === scheduleReq) slotsEl.innerHTML = '<p style="color:#C62828">Fout bij laden.</p>';
+      return;
+    }
+    // Snel doorgeklikt: een trager antwoord van een eerdere dag negeren
+    if (reqId !== scheduleReq) return;
+    if (!Array.isArray(rows)) {
+      slotsEl.innerHTML = '<p style="color:#C62828">' + escapeHtml((rows && rows.error) || 'Fout bij laden.') + '</p>';
       return;
     }
 
@@ -1327,7 +1385,9 @@
     const slots = [...slotMap.values()];
 
     scheduleUsers = {};
+    scheduleCheckins = {};
     slots.forEach(sl => sl.bookings.forEach(b => {
+      scheduleCheckins[b.id] = { size: Number(b.group_size) || 1, checked: !!b.checked_in };
       if (b.user_id) scheduleUsers[b.user_id] = { name: b.customer_name, notes: b.admin_notes, private_notes: b.private_notes };
     }));
 
@@ -1345,7 +1405,7 @@
       `<div class="schedule-pill"><strong>${wd}</strong> ${dm}</div>`,
       `<div class="schedule-pill"><strong>${totalSlots}</strong> sessie${totalSlots !== 1 ? 's' : ''}</div>`,
       `<div class="schedule-pill"><strong>${totalPeople}</strong> verwacht</div>`,
-      `<div class="schedule-pill"><strong>${checkedIn}</strong> ingecheckt</div>`,
+      `<div class="schedule-pill"><strong id="schedule-checkedin-count">${checkedIn}</strong> ingecheckt</div>`,
     ].join('');
 
     slotsEl.innerHTML = slots.map(sl => {
@@ -1434,12 +1494,22 @@
   };
 
   window.toggleCheckin = async function (bookingId, checkedIn) {
-    await api('/bookings/' + bookingId + '/checkin', {
-      method: 'PATCH',
-      body: JSON.stringify({ checked_in: checkedIn }),
-    });
-    // Update UI without full reload
     const row = document.getElementById('checkin-row-' + bookingId);
+    const btnEl = row && row.querySelector('.checkin-btn');
+    if (btnEl) btnEl.disabled = true;
+    try {
+      await apiOk('/bookings/' + bookingId + '/checkin', {
+        method: 'PATCH',
+        body: JSON.stringify({ checked_in: checkedIn }),
+      });
+    } catch (e) {
+      alert('Inchecken mislukt: ' + (e.message || 'onbekende fout'));
+      return;
+    } finally {
+      if (btnEl) btnEl.disabled = false;
+    }
+    // Alleen deze rij en de teller bijwerken: een volledige reload sprong
+    // naar boven en wiste niet-opgeslagen tekst (dagnotitie, Aufguss-veld)
     if (row) {
       row.classList.toggle('checkin-row--in', checkedIn);
       const btn = row.querySelector('.checkin-btn');
@@ -1447,8 +1517,12 @@
       btn.textContent = checkedIn ? '✓ Ingecheckt' : 'Check in';
       btn.setAttribute('onclick', `toggleCheckin(${bookingId}, ${!checkedIn})`);
     }
-    // Refresh summary counts
-    loadSchedule();
+    const entry = scheduleCheckins[bookingId];
+    if (entry) {
+      entry.checked = checkedIn;
+      const pill = document.getElementById('schedule-checkedin-count');
+      if (pill) pill.textContent = Object.values(scheduleCheckins).filter(x => x.checked).reduce((a, x) => a + x.size, 0);
+    }
   };
 
   // ─── Customers ────────────────────────────────────────────────────────────
@@ -1556,7 +1630,7 @@
         <td>${c.id}</td>
         <td style="font-weight:600">${escapeHtml(c.name)}</td>
         <td>${escapeHtml(c.email)}</td>
-        <td>${formatDate(c.created_at ? c.created_at.slice(0, 10) : '')}</td>
+        <td>${formatDate(c.created_at ? nlDate(new Date(c.created_at)) : '')}</td>
         <td>${c.booking_count}</td>
         <td style="max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:13px">
           ${[c.admin_notes ? escapeHtml(c.admin_notes) : '', c.admin_notes_private ? '🔒 ' + escapeHtml(c.admin_notes_private) : ''].filter(Boolean).join(' · ') || '<em style="opacity:.4">–</em>'}
@@ -1580,18 +1654,24 @@
     const discountBadge = Number(c.discount_pct) > 0
       ? `<span style="background:#E3F2FD;color:#1565C0;border-radius:100px;padding:2px 8px;font-size:11px;font-weight:700;margin-left:8px;">${c.discount_pct}% korting</span>`
       : '';
-    document.getElementById('customer-modal-meta').innerHTML = escapeHtml(c.email) + ' · Lid sinds ' + formatDate(c.created_at ? c.created_at.slice(0, 10) : '') + waiverBadge + discountBadge;
+    document.getElementById('customer-modal-meta').innerHTML = escapeHtml(c.email) + ' · Geregistreerd ' + formatDate(c.created_at ? nlDate(new Date(c.created_at)) : '') + waiverBadge + discountBadge;
     document.getElementById('customer-modal-bookings').innerHTML = '<div class="loading">Laden…</div>';
     document.getElementById('customer-modal').classList.add('open');
+
+    // Credits, korting en AVG-verwijderen zijn alleen voor de admin (backend: requireAdmin)
+    ['customer-modal-delete', 'customer-modal-discount-btn', 'customer-modal-credits-btn'].forEach(btnId => {
+      const b = document.getElementById(btnId);
+      if (b) b.style.display = isAdminUser ? '' : 'none';
+    });
 
     // Wire GDPR delete button
     document.getElementById('customer-modal-delete').onclick = async function () {
       if (!confirm('GDPR: verwijder alle persoonsgegevens van ' + c.name + '? Boekingsgeschiedenis blijft bewaard voor financiële administratie.')) return;
       try {
-        await api('/customers/' + c.id, { method: 'DELETE' });
+        await apiOk('/customers/' + c.id, { method: 'DELETE' });
         document.getElementById('customer-modal').classList.remove('open');
         loadCustomers();
-      } catch { alert('Verwijderen mislukt.'); }
+      } catch (e) { alert('Verwijderen mislukt: ' + (e.message || 'onbekende fout')); }
     };
 
     // Wire discount toggle (medehuurders: 20% op losse sessies, alleen eigen plek)
@@ -1604,7 +1684,7 @@
         : 'Korting uitzetten voor ' + c.name + '?';
       if (!confirm(msg)) return;
       try {
-        await api('/customers/' + c.id + '/discount', {
+        await apiOk('/customers/' + c.id + '/discount', {
           method: 'PATCH',
           body: JSON.stringify({ pct: newPct }),
         });
@@ -1626,7 +1706,7 @@
       }
       if (!confirm(credits + ' gratis credit(s) geven aan ' + c.name + '?')) return;
       try {
-        await api('/customers/' + c.id + '/credits', {
+        await apiOk('/customers/' + c.id + '/credits', {
           method: 'POST',
           body: JSON.stringify({ credits }),
         });
@@ -1728,14 +1808,14 @@
     const btn   = document.getElementById('notes-modal-save');
     btn.disabled = true;
     try {
-      await api('/customers/' + id + '/notes', {
+      await apiOk('/customers/' + id + '/notes', {
         method: 'PATCH',
         body: JSON.stringify(body),
       });
       document.getElementById('notes-modal').classList.remove('open');
       if (notesContext === 'schedule') loadSchedule(); else loadCustomers();
-    } catch {
-      document.getElementById('notes-error').textContent = 'Fout bij opslaan.';
+    } catch (e) {
+      document.getElementById('notes-error').textContent = 'Fout bij opslaan' + (e && e.message ? ': ' + e.message : '.');
     }
     btn.disabled = false;
   });
@@ -1858,8 +1938,13 @@
     document.getElementById('gen-duration-warning').style.display = 'none';
   });
 
+  // Zelfde regel als de backend: custom types (bijv. massage) lopen naast de
+  // sauna en botsen niet, in beide richtingen
   function findGenOverlap(s, existing) {
+    const isCustomTypeId = id => !!(sessionTypes.find(t => t.id === +id) || {}).is_custom;
+    if (isCustomTypeId(s.session_type_id)) return null;
     return existing.find(e =>
+      !isCustomTypeId(e.session_type_id) &&
       String(e.date).slice(0, 10) === s.date &&
       !e.is_cancelled &&
       String(e.start_time).slice(0, 5) < s.end_time &&
@@ -1956,11 +2041,13 @@
         resultEl.textContent = res.error;
       } else {
         resultEl.style.color = res.skipped ? '#B26A00' : '#2E7D32';
-        let msg = `✓ ${res.created} slots aangemaakt${res.skipped ? `, ${res.skipped} overgeslagen wegens overlap` : ''}.`;
+        const overlapSkipped = res.conflicts?.length || 0;
+        let msg = `✓ ${res.created} slots aangemaakt${overlapSkipped ? `, ${overlapSkipped} overgeslagen wegens overlap` : ''}.`;
         if (res.conflicts?.length) {
           const shown = res.conflicts.slice(0, 5).join(' · ');
           msg += ` (${shown}${res.conflicts.length > 5 ? ` en ${res.conflicts.length - 5} meer` : ''})`;
         }
+        if (res.errors?.length) msg += ` ⚠️ ${res.errors.length} niet aangemaakt: ${res.errors.slice(0, 3).join(' · ')}${res.errors.length > 3 ? ' …' : ''}`;
         resultEl.textContent = msg;
         document.getElementById('gen-preview').style.display = 'none';
       }
@@ -2056,13 +2143,14 @@
     if (!body) return;
     textarea.disabled = true;
     try {
-      await api('/messages/' + id + '/reply', {
+      await apiOk('/messages/' + id + '/reply', {
         method: 'POST',
         body: JSON.stringify({ body }),
       });
       loadMessages(); // Reload to show new reply
-    } catch {
+    } catch (e) {
       textarea.disabled = false;
+      alert('Antwoord versturen mislukt: ' + (e.message || 'onbekende fout'));
     }
   };
 
@@ -2288,6 +2376,7 @@
         const input = prompt('Nieuw aantal credits (hele of halve credits, bijv. 3 of 1,5):', String(btn.dataset.current).replace('.', ','));
         if (input === null) return;
         const credits = parseFloat(String(input).replace(',', '.'));
+        if (!isFinite(credits)) { alert('Vul een getal in, bijv. 4 of 1,5.'); return; }
         try {
           const r = await api('/subscriptions/' + btn.dataset.subCredits + '/credits', { method: 'PATCH', body: JSON.stringify({ credits }) });
           if (!r.ok) { alert(r.error || 'Aanpassen mislukt.'); return; }
@@ -2742,7 +2831,9 @@
     }
     if (walkinPollTimer) clearInterval(walkinPollTimer);
     walkinPollTimer = setInterval(async () => {
-      const s = await api(`/walkin/booking/${bookingId}/status`);
+      if (!adminToken) { clearInterval(walkinPollTimer); walkinPollTimer = null; return; }
+      let s;
+      try { s = await api(`/walkin/booking/${bookingId}/status`); } catch { return; }
       if (s.status === 'confirmed' || s.payment_status === 'succeeded') {
         clearInterval(walkinPollTimer); walkinPollTimer = null;
         body.innerHTML = `<div style="font-size:44px;color:#2E7D32;">✓</div>
@@ -2850,6 +2941,9 @@
 
     if (b.checked_in) {
       showScanResult('warn', 'Al ingecheckt', details);
+    } else if (day !== today) {
+      // Niet groen: een ticket voor een andere dag mag alleen bewust worden ingecheckt
+      showScanResult('warn', day < today ? 'Ticket voor een eerdere dag' : 'Ticket voor een andere dag', details, { bid, sig, name: b.customer_name, otherDay: dateStr });
     } else {
       showScanResult('ok', 'Geldig ticket', details, { bid, sig, name: b.customer_name });
     }
@@ -2866,6 +2960,7 @@
   }
 
   async function doTicketCheckin(c, btnEl) {
+    if (c.otherDay && !confirm('Dit ticket is voor ' + c.otherDay + ', niet voor vandaag. Toch inchecken?')) return;
     btnEl.disabled = true;
     try {
       const res = await fetch(`/api/checkin/${encodeURIComponent(c.bid)}?sig=${encodeURIComponent(c.sig)}`, {
@@ -2873,7 +2968,12 @@
         headers: { 'Authorization': 'Bearer ' + adminToken },
       });
       const out = await res.json();
-      if (!res.ok) { btnEl.disabled = false; showScanResult('bad', 'Inchecken mislukt', escapeHtml(out.error || 'Probeer opnieuw.')); return; }
+      if (!res.ok) {
+        btnEl.disabled = false;
+        const msg = out.error === 'Booking is not confirmed' ? 'Deze boeking is nog niet betaald of bevestigd.' : (out.error || 'Probeer opnieuw.');
+        showScanResult('bad', 'Inchecken mislukt', escapeHtml(msg));
+        return;
+      }
       showScanResult('ok', '✓ Ingecheckt', escapeHtml(c.name) + ' is ingecheckt. Fijne sessie!');
     } catch {
       btnEl.disabled = false;

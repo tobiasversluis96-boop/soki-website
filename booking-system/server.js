@@ -100,7 +100,7 @@ app.use('/api/auth/forgot-password', authLimiter);
 app.use('/api/auth/reset-password', rateLimit({ windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false }));
 app.use('/api/auth/verify-email',        rateLimit({ windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false }));
 app.use('/api/auth/resend-verification', rateLimit({ windowMs: 15 * 60 * 1000, max: 5, standardHeaders: true, legacyHeaders: false }));
-app.use('/api/admin/login',        rateLimit({ windowMs: 15 * 60 * 1000, max: 5, standardHeaders: true, legacyHeaders: false }));
+app.use('/api/admin/login',        rateLimit({ windowMs: 15 * 60 * 1000, max: 5, standardHeaders: true, legacyHeaders: false, message: { error: 'Te veel inlogpogingen. Probeer het over 15 minuten opnieuw.' } }));
 app.use('/api/messages/feedback',  rateLimit({ windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false }));
 app.use('/api/messages/contact',   rateLimit({ windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false }));
 app.use('/api/bookings', rateLimit({
@@ -656,6 +656,7 @@ setInterval(async () => {
     const { rows: stale } = await getPool().query(`
       SELECT id, stripe_payment_intent_id FROM bookings
       WHERE status = 'pending'
+        AND COALESCE(is_walkin, FALSE) = FALSE
         AND created_at < NOW() - INTERVAL '10 minutes'
         AND COALESCE(stripe_payment_status, '') NOT IN ('succeeded', 'processing')
     `);

@@ -557,6 +557,13 @@
       .chart-grid { top: 48px; }
       .chart-col { flex: 0 0 52px; max-width: none; }
     }
+    /* Telefoon/tablet: iOS zoomt in op velden kleiner dan 16px, en brede
+       tabellen (abonnementen, cadeaubonnen) moeten horizontaal kunnen scrollen */
+    @media (max-width: 768px) {
+      input, select, textarea { font-size: 16px !important; }
+      .table-card { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+      #change-own-pw-form > div { grid-template-columns: 1fr !important; }
+    }
   </style>
 </head>
 <body>
@@ -799,7 +806,7 @@
         <!-- ── Slots view ── -->
         <div class="view" id="view-slots">
           <div class="section-header">
-            <h3>Tijdslots beheer</h3>
+            <h3>Tijdslotbeheer</h3>
             <button class="btn btn--primary btn--sm" id="add-slot-btn">+ Slot toevoegen</button>
           </div>
           <div class="table-card" style="margin-bottom:20px">
@@ -1564,7 +1571,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script src="/admin/admin.js?v=20261209-1"></script>
+<script src="/admin/admin.js?v=20261210-1"></script>
 <script src="/js/pw-toggle.js"></script>
 </body>
 </html>
