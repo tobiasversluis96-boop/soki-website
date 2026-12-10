@@ -1120,6 +1120,16 @@ const queries = {
         b.status,
         b.checked_in,
         b.is_community_rate,
+        -- Waarmee geboekt: membership, strippenkaart of gratis credits (€0-kaart)
+        CASE
+          WHEN b.subscription_id IS NOT NULL THEN 'membership'
+          WHEN b.punch_pass_id IS NOT NULL THEN CASE WHEN pp.price_cents = 0 THEN 'free_credits' ELSE 'punch' END
+          WHEN b.credits_used > 0 THEN 'membership'
+        END           AS pay_source,
+        -- Lopend membership van de gast (ook als deze boeking los betaald is)
+        (SELECT p.name FROM subscriptions s JOIN subscription_plans p ON p.id = s.plan_id
+          WHERE s.user_id = u.id AND s.status IN ('active', 'past_due')
+          ORDER BY s.created_at DESC LIMIT 1) AS member_plan,
         u.id          AS user_id,
         u.name        AS customer_name,
         u.email       AS customer_email,
@@ -1137,6 +1147,7 @@ const queries = {
       LEFT JOIN aufguss_log al ON al.time_slot_id = ts.id
       LEFT JOIN bookings b  ON b.time_slot_id = ts.id AND b.status = 'confirmed'
       LEFT JOIN users u     ON u.id = b.user_id
+      LEFT JOIN punch_passes pp ON pp.id = b.punch_pass_id
       WHERE ts.date = $1 AND ts.is_cancelled = FALSE
       ORDER BY ts.start_time, b.id
     `, [date]);

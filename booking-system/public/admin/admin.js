@@ -1578,6 +1578,21 @@
     }
   }
 
+  // Label achter de naam in het rooster: waarmee is er geboekt, en is de gast lid
+  function payBadge(b) {
+    const pill = (bg, fg, text, title) => ` <span title="${escapeHtml(title || '')}" style="display:inline-flex;align-items:center;background:${bg};color:${fg};border-radius:100px;padding:2px 8px;font-size:11px;font-weight:700;margin-left:4px;vertical-align:middle;">${escapeHtml(text)}</span>`;
+    if (b.pay_source === 'membership')
+      return pill('#E3F2FD', '#1565C0', tr('Abonnement', 'Membership'), b.member_plan || '');
+    if (b.pay_source === 'punch')
+      return pill('#FFF3E0', '#B26A00', tr('Strippenkaart', 'Punch pass'));
+    if (b.pay_source === 'free_credits')
+      return pill('#F3E5F5', '#6A1B9A', tr('Gratis credits', 'Free credits'));
+    // Lid, maar deze boeking los betaald (bijv. extra personen of een Special)
+    if (b.member_plan)
+      return pill('#fff', '#1565C0', tr('Lid', 'Member'), b.member_plan).replace('background:#fff', 'background:#fff;border:1px solid #90CAF9');
+    return '';
+  }
+
   function applyScheduleSearch() {
     const q = (document.getElementById('schedule-search').value || '').trim().toLowerCase();
     document.querySelectorAll('#schedule-slots .slot-card').forEach(card => {
@@ -1656,6 +1671,8 @@
           past_visits:   r.past_visits || 0,
           aufguss_history: r.aufguss_history || null,
           is_community:  !!r.is_community_rate,
+          pay_source:    r.pay_source || null,
+          member_plan:   r.member_plan || null,
         });
       }
     });
@@ -1695,7 +1712,7 @@
         ? sl.bookings.map(b => `
             <div class="checkin-row ${b.checked_in ? 'checkin-row--in' : ''}" id="checkin-row-${b.id}">
               <div class="checkin-row__info" ${b.user_id ? `style="cursor:pointer" title="${tr('Klik om notities te bewerken', 'Click to edit notes')}" onclick="openScheduleNotes(${b.user_id})"` : ''}>
-                <div class="checkin-row__name">${escapeHtml(b.customer_name)}${b.is_community ? ' <span style="display:inline-flex;align-items:center;background:#E8F5E9;color:#2E7D32;border-radius:100px;padding:2px 8px;font-size:11px;font-weight:700;margin-left:4px;vertical-align:middle;">Community</span>' : ''}</div>
+                <div class="checkin-row__name">${escapeHtml(b.customer_name)}${payBadge(b)}${b.is_community ? ' <span style="display:inline-flex;align-items:center;background:#E8F5E9;color:#2E7D32;border-radius:100px;padding:2px 8px;font-size:11px;font-weight:700;margin-left:4px;vertical-align:middle;">Community</span>' : ''}</div>
                 <div class="checkin-row__meta">${escapeHtml(b.customer_email)} · ${b.group_size} ${b.group_size === 1 ? tr('persoon', 'person') : tr('personen', 'people')} · ${b.past_visits === 0 ? tr('🌱 eerste bezoek', '🌱 first visit') : b.past_visits + tr('× eerder geweest', '× visited before')}</div>
                 ${sl.is_aufguss ? aufgussHistoryLine(b) : ''}
                 ${b.admin_notes ? `<div class="checkin-row__notes">📝 ${escapeHtml(b.admin_notes)}</div>` : ''}
