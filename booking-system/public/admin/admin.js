@@ -23,6 +23,42 @@
   let isAdminUser      = store.get('soki_admin_type') !== 'staff';
   let staffPermissions = JSON.parse(store.get('soki_staff_perms') || '[]');
 
+  // ─── Taal (NL/EN) ─────────────────────────────────────────────────────────
+  // Voor internationaal personeel: menu, login, rooster, scanner en notities
+  // zijn vertaald. Statische teksten via data-en / data-en-ph / data-en-title
+  // in index.html, dynamische via tr(nl, en). Keuze per apparaat onthouden.
+  let adminLang = store.get('soki_admin_lang') === 'en' ? 'en' : 'nl';
+  const tr = (nl, en) => (adminLang === 'en' ? en : nl);
+  const uiLocale = () => (adminLang === 'en' ? 'en-GB' : 'nl-NL');
+  function applyLang() {
+    document.documentElement.lang = adminLang;
+    const en = adminLang === 'en';
+    document.querySelectorAll('[data-en]').forEach(el => {
+      if (el.dataset.nl === undefined) el.dataset.nl = el.textContent;
+      el.textContent = en ? el.dataset.en : el.dataset.nl;
+    });
+    document.querySelectorAll('[data-en-ph]').forEach(el => {
+      if (el.dataset.nlPh === undefined) el.dataset.nlPh = el.placeholder;
+      el.placeholder = en ? el.dataset.enPh : el.dataset.nlPh;
+    });
+    document.querySelectorAll('[data-en-title]').forEach(el => {
+      if (el.dataset.nlTitle === undefined) el.dataset.nlTitle = el.title;
+      el.title = en ? el.dataset.enTitle : el.dataset.nlTitle;
+    });
+    document.querySelectorAll('.lang-toggle').forEach(b => {
+      b.textContent = b.closest('#login-screen') ? (en ? 'Nederlands' : 'English') : (en ? 'NL' : 'EN');
+    });
+  }
+  applyLang();
+  document.querySelectorAll('.lang-toggle').forEach(b => b.addEventListener('click', () => {
+    adminLang = adminLang === 'en' ? 'nl' : 'en';
+    store.set('soki_admin_lang', adminLang);
+    applyLang();
+    // Huidige pagina opnieuw opbouwen in de nieuwe taal
+    const active = document.querySelector('.nav-item.active[data-view]');
+    if (adminToken && active) showView(active.dataset.view);
+  }));
+
   function hasPermission(perm) {
     return isAdminUser || staffPermissions.includes(perm);
   }
@@ -117,11 +153,11 @@
         }),
       }).then(r => r.json());
     } catch {
-      res = { error: 'Inloggen lukt nu niet. Controleer je verbinding en probeer het opnieuw.' };
+      res = { error: tr('Inloggen lukt nu niet. Controleer je verbinding en probeer het opnieuw.', 'Cannot log in right now. Check your connection and try again.') };
     } finally {
       btn.disabled = false;
     }
-    if (res.error) { err.textContent = res.error === 'Invalid credentials' ? 'Onjuist e-mailadres of wachtwoord.' : res.error; return; }
+    if (res.error) { err.textContent = res.error === 'Invalid credentials' ? tr('Onjuist e-mailadres of wachtwoord.', 'Incorrect email address or password.') : (adminLang === 'en' && /^Te veel inlogpogingen/.test(res.error) ? 'Too many login attempts. Try again in 15 minutes.' : res.error); return; }
     adminToken       = res.token;
     isAdminUser      = res.type !== 'staff';
     staffPermissions = res.permissions || [];
@@ -239,7 +275,9 @@
     const navBtn = document.querySelector('.nav-item[data-view="' + name + '"]');
     if (navBtn) navBtn.classList.add('active');
 
-    const titles = { dashboard: 'Dashboard', revenue: 'Omzet & Analytics', bookings: 'Boekingen', slots: 'Tijdslots', schedule: 'Rooster', scan: 'Scan tickets', customers: 'Klanten', generate: 'Slots genereren', messages: 'Berichten', walkin: 'Walk-in boeken', subscriptions: 'Abonnementen', giftcards: 'Cadeaubonnen', discounts: 'Kortingscodes', staff: 'Medewerkers' };
+    const titlesEn = { dashboard: 'Dashboard', revenue: 'Revenue & analytics', bookings: 'Bookings', slots: 'Time slots', schedule: 'Schedule', scan: 'Scan tickets', customers: 'Customers', generate: 'Generate slots', messages: 'Messages', walkin: 'Walk-in booking', subscriptions: 'Memberships', giftcards: 'Gift cards', discounts: 'Discount codes', staff: 'Staff' };
+    const titlesNl = { dashboard: 'Dashboard', revenue: 'Omzet & Analytics', bookings: 'Boekingen', slots: 'Tijdslots', schedule: 'Rooster', scan: 'Scan tickets', customers: 'Klanten', generate: 'Slots genereren', messages: 'Berichten', walkin: 'Walk-in boeken', subscriptions: 'Abonnementen', giftcards: 'Cadeaubonnen', discounts: 'Kortingscodes', staff: 'Medewerkers' };
+    const titles = adminLang === 'en' ? titlesEn : titlesNl;
     document.getElementById('topbar-title').textContent = titles[name] || name;
 
     if (name === 'dashboard') loadDashboard();
@@ -1508,29 +1546,30 @@
     if (isAdminUser) {
       el.innerHTML = `
         <div style="background:#fff;border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin:0 0 16px;">
-          <div style="font-weight:700;color:var(--brown);margin-bottom:8px;">📌 Dagnotitie voor het team</div>
-          <textarea id="schedule-note-text" rows="2" maxlength="2000" placeholder="Zichtbaar voor al het personeel op deze roosterdag - bijv. 'IJsbad 2 is in onderhoud' of 'Groep van 8 om 16:00, graag extra handdoeken klaarleggen'" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font:inherit;font-size:14px;resize:vertical;">${escapeHtml(note)}</textarea>
+          <div style="font-weight:700;color:var(--brown);margin-bottom:8px;">${tr('📌 Dagnotitie voor het team', '📌 Day note for the team')}</div>
+          <textarea id="schedule-note-text" rows="2" maxlength="2000" placeholder="${tr("Zichtbaar voor al het personeel op deze roosterdag - bijv. 'IJsbad 2 is in onderhoud' of 'Groep van 8 om 16:00, graag extra handdoeken klaarleggen'", "Visible to all staff on this day - e.g. 'Ice bath 2 is under maintenance' or 'Group of 8 at 16:00, please prepare extra towels'")}" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font:inherit;font-size:14px;resize:vertical;">${escapeHtml(note)}</textarea>
           <div style="display:flex;gap:10px;align-items:center;margin-top:8px;">
-            <button class="btn btn--primary btn--sm" id="schedule-note-save">Opslaan</button>
+            <button class="btn btn--primary btn--sm" id="schedule-note-save">${tr('Opslaan', 'Save')}</button>
             <span id="schedule-note-status" style="font-size:13px;color:var(--muted);"></span>
           </div>
         </div>`;
       document.getElementById('schedule-note-save').addEventListener('click', async () => {
         const text   = document.getElementById('schedule-note-text').value;
         const status = document.getElementById('schedule-note-status');
-        status.textContent = 'Opslaan…';
+        status.textContent = tr('Opslaan…', 'Saving…');
         try {
           await apiOk('/schedule-note', { method: 'PUT', body: JSON.stringify({ date, note: text }) });
-          status.textContent = text.trim() ? 'Opgeslagen ✓' : 'Notitie verwijderd ✓';
+          status.textContent = text.trim() ? tr('Opgeslagen ✓', 'Saved ✓') : tr('Notitie verwijderd ✓', 'Note removed ✓');
+          if (window.markScheduleClean) window.markScheduleClean();
         } catch {
-          status.textContent = 'Opslaan mislukt - probeer het opnieuw';
+          status.textContent = tr('Opslaan mislukt - probeer het opnieuw', 'Saving failed - please try again');
         }
       });
     } else {
       // Personeel: alleen tonen als er een notitie is
       el.innerHTML = note ? `
         <div style="background:#FFF4E3;border:1px solid #F2C299;border-radius:12px;padding:14px 16px;margin:0 0 16px;">
-          <div style="font-weight:700;color:var(--brown);margin-bottom:4px;">📌 Dagnotitie</div>
+          <div style="font-weight:700;color:var(--brown);margin-bottom:4px;">${tr('📌 Dagnotitie', '📌 Day note')}</div>
           <div style="font-size:14px;color:var(--brown);white-space:pre-wrap;">${escapeHtml(note)}</div>
         </div>` : '';
     }
@@ -1558,7 +1597,7 @@
     const summaryEl = document.getElementById('schedule-summary');
     const scrollY = window.scrollY;
     if (!silent) {
-      slotsEl.innerHTML = '<div class="loading">Laden…</div>';
+      slotsEl.innerHTML = `<div class="loading">${tr('Laden…', 'Loading…')}</div>`;
       summaryEl.innerHTML = '';
       if (window.markScheduleClean) window.markScheduleClean();
     }
@@ -1571,13 +1610,13 @@
         api('/schedule-note?date=' + date).catch(() => null),
       ]);
     } catch {
-      if (reqId === scheduleReq && !silent) slotsEl.innerHTML = '<p style="color:#C62828">Fout bij laden.</p>';
+      if (reqId === scheduleReq && !silent) slotsEl.innerHTML = `<p style="color:#C62828">${tr('Fout bij laden.', 'Loading failed.')}</p>`;
       return;
     }
     // Snel doorgeklikt: een trager antwoord van een eerdere dag negeren
     if (reqId !== scheduleReq) return;
     if (!Array.isArray(rows)) {
-      if (!silent) slotsEl.innerHTML = '<p style="color:#C62828">' + escapeHtml((rows && rows.error) || 'Fout bij laden.') + '</p>';
+      if (!silent) slotsEl.innerHTML = '<p style="color:#C62828">' + escapeHtml((rows && rows.error) || tr('Fout bij laden.', 'Loading failed.')) + '</p>';
       return;
     }
 
@@ -1628,7 +1667,7 @@
     }));
 
     if (!slots.length) {
-      slotsEl.innerHTML = '<p style="color:var(--muted);text-align:center;padding:40px 0">Geen sessies gepland op deze dag.</p>';
+      slotsEl.innerHTML = `<p style="color:var(--muted);text-align:center;padding:40px 0">${tr('Geen sessies gepland op deze dag.', 'No sessions scheduled on this day.')}</p>`;
       return;
     }
 
@@ -1636,12 +1675,12 @@
     const totalPeople  = slots.reduce((s, sl) => s + sl.bookings.reduce((a, b) => a + b.group_size, 0), 0);
     const checkedIn    = slots.reduce((s, sl) => s + sl.bookings.filter(b => b.checked_in).reduce((a, b) => a + b.group_size, 0), 0);
     const totalSlots   = slots.length;
-    const [wd, dm]     = new Date(date + 'T12:00:00').toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' }).split(' ').reduce((a, w, i) => { if (i === 0) a[0] = w; else a[1] = (a[1] ? a[1] + ' ' : '') + w; return a; }, ['','']);
+    const [wd, dm]     = new Date(date + 'T12:00:00').toLocaleDateString(uiLocale(), { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', '').split(' ').reduce((a, w, i) => { if (i === 0) a[0] = w; else a[1] = (a[1] ? a[1] + ' ' : '') + w; return a; }, ['','']);
     summaryEl.innerHTML = [
       `<div class="schedule-pill"><strong>${wd}</strong> ${dm}</div>`,
-      `<div class="schedule-pill"><strong>${totalSlots}</strong> sessie${totalSlots !== 1 ? 's' : ''}</div>`,
-      `<div class="schedule-pill"><strong>${totalPeople}</strong> verwacht</div>`,
-      `<div class="schedule-pill"><strong id="schedule-checkedin-count">${checkedIn}</strong> ingecheckt</div>`,
+      `<div class="schedule-pill"><strong>${totalSlots}</strong> ${tr('sessie', 'session')}${totalSlots !== 1 ? 's' : ''}</div>`,
+      `<div class="schedule-pill"><strong>${totalPeople}</strong> ${tr('verwacht', 'expected')}</div>`,
+      `<div class="schedule-pill"><strong id="schedule-checkedin-count">${checkedIn}</strong> ${tr('ingecheckt', 'checked in')}</div>`,
     ].join('');
 
     slotsEl.innerHTML = slots.map(sl => {
@@ -1652,20 +1691,20 @@
       const bookingRows = sl.bookings.length
         ? sl.bookings.map(b => `
             <div class="checkin-row ${b.checked_in ? 'checkin-row--in' : ''}" id="checkin-row-${b.id}">
-              <div class="checkin-row__info" ${b.user_id ? `style="cursor:pointer" title="Klik om notities te bewerken" onclick="openScheduleNotes(${b.user_id})"` : ''}>
+              <div class="checkin-row__info" ${b.user_id ? `style="cursor:pointer" title="${tr('Klik om notities te bewerken', 'Click to edit notes')}" onclick="openScheduleNotes(${b.user_id})"` : ''}>
                 <div class="checkin-row__name">${escapeHtml(b.customer_name)}${b.is_community ? ' <span style="display:inline-flex;align-items:center;background:#E8F5E9;color:#2E7D32;border-radius:100px;padding:2px 8px;font-size:11px;font-weight:700;margin-left:4px;vertical-align:middle;">Community</span>' : ''}</div>
-                <div class="checkin-row__meta">${escapeHtml(b.customer_email)} · ${b.group_size} ${b.group_size === 1 ? 'persoon' : 'personen'} · ${b.past_visits === 0 ? '🌱 eerste bezoek' : b.past_visits + '× eerder geweest'}</div>
+                <div class="checkin-row__meta">${escapeHtml(b.customer_email)} · ${b.group_size} ${b.group_size === 1 ? tr('persoon', 'person') : tr('personen', 'people')} · ${b.past_visits === 0 ? tr('🌱 eerste bezoek', '🌱 first visit') : b.past_visits + tr('× eerder geweest', '× visited before')}</div>
                 ${sl.is_aufguss ? aufgussHistoryLine(b) : ''}
                 ${b.admin_notes ? `<div class="checkin-row__notes">📝 ${escapeHtml(b.admin_notes)}</div>` : ''}
                 ${b.private_notes ? `<div class="checkin-row__notes">🔒 ${escapeHtml(b.private_notes)}</div>` : ''}
               </div>
               <button class="checkin-btn ${b.checked_in ? 'checkin-btn--in' : ''}"
                       onclick="toggleCheckin(${b.id}, ${!b.checked_in})">
-                ${b.checked_in ? '✓ Ingecheckt' : 'Check in'}
+                ${b.checked_in ? tr('✓ Ingecheckt', '✓ Checked in') : 'Check in'}
               </button>
             </div>
           `).join('')
-        : '<div class="slot-empty">Geen boekingen</div>';
+        : `<div class="slot-empty">${tr('Geen boekingen', 'No bookings')}</div>`;
 
       return `
         <div class="slot-card">
@@ -1681,7 +1720,7 @@
               <div class="capacity-track">
                 <div class="capacity-fill ${isFull ? 'capacity-fill--full' : ''}" style="width:${pct}%"></div>
               </div>
-              <span>${booked}${sl.capacity ? ' / ' + sl.capacity : ''} mensen</span>
+              <span>${booked}${sl.capacity ? ' / ' + sl.capacity : ''} ${tr('mensen', 'people')}</span>
             </div>
           </div>
           <div class="slot-card__body">${aufgussEditor(sl)}${bookingRows}</div>
@@ -1702,18 +1741,18 @@
 
   function aufgussHistoryLine(b) {
     if (!b.aufguss_history || !b.aufguss_history.length)
-      return '<div class="checkin-row__notes" style="color:var(--muted)">\uD83D\uDCA8 Nog geen eerdere opgieting gelogd</div>';
+      return `<div class="checkin-row__notes" style="color:var(--muted)">\uD83D\uDCA8 ${tr('Nog geen eerdere opgieting gelogd', 'No previous Aufguss logged yet')}</div>`;
     const items = b.aufguss_history.map(h => `<strong>${escapeHtml(h.variant)}</strong> (${fmtShortDate(h.date)})`).join(' \u00B7 ');
-    return `<div class="checkin-row__notes">\uD83D\uDCA8 Eerdere opgietingen: ${items}</div>`;
+    return `<div class="checkin-row__notes">\uD83D\uDCA8 ${tr('Eerdere opgietingen', 'Previous Aufguss')}: ${items}</div>`;
   }
 
   function aufgussEditor(sl) {
     if (!sl.is_aufguss) return '';
     return `
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--border);margin-bottom:8px;">
-        <span style="font-size:13px;font-weight:700;">\uD83D\uDCA8 Opgieting:</span>
-        <input type="text" id="aufguss-variant-${sl.slot_id}" value="${escapeHtml(sl.aufguss_variant)}" placeholder="bijv. #3" maxlength="100" style="width:130px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;font:inherit;font-size:13px;">
-        <button class="btn btn--outline btn--sm" style="padding:6px 14px;font-size:12px;" onclick="saveAufgussVariant(${sl.slot_id})">Opslaan</button>
+        <span style="font-size:13px;font-weight:700;">\uD83D\uDCA8 ${tr('Opgieting', 'Aufguss')}:</span>
+        <input type="text" id="aufguss-variant-${sl.slot_id}" value="${escapeHtml(sl.aufguss_variant)}" placeholder="${tr('bijv. #3', 'e.g. #3')}" maxlength="100" style="width:130px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;font:inherit;font-size:13px;">
+        <button class="btn btn--outline btn--sm" style="padding:6px 14px;font-size:12px;" onclick="saveAufgussVariant(${sl.slot_id})">${tr('Opslaan', 'Save')}</button>
         <span id="aufguss-variant-msg-${sl.slot_id}" style="font-size:12px;color:var(--muted);"></span>
       </div>`;
   }
@@ -1721,13 +1760,14 @@
   window.saveAufgussVariant = async function (slotId) {
     const input = document.getElementById('aufguss-variant-' + slotId);
     const msg   = document.getElementById('aufguss-variant-msg-' + slotId);
-    msg.textContent = 'Opslaan\u2026';
+    msg.textContent = tr('Opslaan\u2026', 'Saving\u2026');
     try {
       const res = await api('/aufguss-variant', { method: 'PUT', body: JSON.stringify({ slot_id: slotId, variant: input.value }) });
       if (res && res.error) { msg.textContent = res.error; return; }
-      msg.textContent = input.value.trim() ? 'Opgeslagen \u2713' : 'Verwijderd \u2713';
+      msg.textContent = input.value.trim() ? tr('Opgeslagen \u2713', 'Saved \u2713') : tr('Verwijderd \u2713', 'Removed \u2713');
+      if (window.markScheduleClean) window.markScheduleClean();
     } catch (e) {
-      msg.textContent = 'Opslaan mislukt';
+      msg.textContent = tr('Opslaan mislukt', 'Saving failed');
     }
   };
 
@@ -1741,7 +1781,7 @@
         body: JSON.stringify({ checked_in: checkedIn }),
       });
     } catch (e) {
-      alert('Inchecken mislukt: ' + (e.message || 'onbekende fout'));
+      alert(tr('Inchecken mislukt: ', 'Check-in failed: ') + (e.message || tr('onbekende fout', 'unknown error')));
       return;
     } finally {
       if (btnEl) btnEl.disabled = false;
@@ -1752,7 +1792,7 @@
       row.classList.toggle('checkin-row--in', checkedIn);
       const btn = row.querySelector('.checkin-btn');
       btn.classList.toggle('checkin-btn--in', checkedIn);
-      btn.textContent = checkedIn ? '✓ Ingecheckt' : 'Check in';
+      btn.textContent = checkedIn ? tr('✓ Ingecheckt', '✓ Checked in') : 'Check in';
       btn.setAttribute('onclick', `toggleCheckin(${bookingId}, ${!checkedIn})`);
     }
     const entry = scheduleCheckins[bookingId];
@@ -2010,7 +2050,7 @@
 
   // ─── Notes modal ──────────────────────────────────────────────────────────
   function fillNotesModal(id, name, notes, privateNotes) {
-    document.getElementById('notes-modal-title').textContent = 'Notities – ' + name;
+    document.getElementById('notes-modal-title').textContent = tr('Notities', 'Notes') + ' - ' + name;
     document.getElementById('notes-user-id').value  = id;
     document.getElementById('notes-textarea').value = notes || '';
     document.getElementById('notes-textarea-private').value = privateNotes || '';
@@ -2053,7 +2093,7 @@
       document.getElementById('notes-modal').classList.remove('open');
       if (notesContext === 'schedule') loadSchedule(); else loadCustomers();
     } catch (e) {
-      document.getElementById('notes-error').textContent = 'Fout bij opslaan' + (e && e.message ? ': ' + e.message : '.');
+      document.getElementById('notes-error').textContent = tr('Fout bij opslaan', 'Saving failed') + (e && e.message ? ': ' + e.message : '.');
     }
     btn.disabled = false;
   });
@@ -3105,7 +3145,7 @@
   function startTicketScan() {
     resetTicketScan();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      showScanResult('bad', 'Camera niet beschikbaar', 'Gebruik een telefoon of tablet met camera.');
+      showScanResult('bad', tr('Camera niet beschikbaar', 'Camera not available'), tr('Gebruik een telefoon of tablet met camera.', 'Use a phone or tablet with a camera.'));
       return;
     }
     navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
@@ -3117,7 +3157,7 @@
         scanActive = true;
         requestAnimationFrame(scanTick);
       })
-      .catch(() => showScanResult('bad', 'Geen toegang tot camera', 'Geef de browser/app toestemming om de camera te gebruiken en probeer opnieuw.'));
+      .catch(() => showScanResult('bad', tr('Geen toegang tot camera', 'No camera access'), tr('Geef de browser/app toestemming om de camera te gebruiken en probeer opnieuw.', 'Allow the browser/app to use the camera and try again.')));
   }
 
   function stopTicketScan() {
@@ -3146,51 +3186,51 @@
       bid = u.searchParams.get('bid');
       sig = u.searchParams.get('sig');
     } catch {}
-    if (!bid || !sig) { showScanResult('bad', 'Geen SOKI-ticket', 'Deze QR-code is geen geldig SOKI-ticket.'); return; }
+    if (!bid || !sig) { showScanResult('bad', tr('Geen SOKI-ticket', 'Not a SOKI ticket'), tr('Deze QR-code is geen geldig SOKI-ticket.', 'This QR code is not a valid SOKI ticket.')); return; }
 
-    document.getElementById('scan-result').innerHTML = '<div class="scan-result warn">Controleren…</div>';
+    document.getElementById('scan-result').innerHTML = `<div class="scan-result warn">${tr('Controleren…', 'Checking…')}</div>`;
     let b;
     try {
       const res = await fetch(`/api/checkin/${encodeURIComponent(bid)}?sig=${encodeURIComponent(sig)}`);
       b = await res.json();
       if (!res.ok) {
-        const msg = b.status === 'cancelled' ? 'Deze boeking is geannuleerd.' : (b.error || 'Ongeldig ticket.');
-        showScanResult('bad', 'Ticket niet geldig', escapeHtml(msg));
+        const msg = b.status === 'cancelled' ? tr('Deze boeking is geannuleerd.', 'This booking has been cancelled.') : (b.error || tr('Ongeldig ticket.', 'Invalid ticket.'));
+        showScanResult('bad', tr('Ticket niet geldig', 'Ticket not valid'), escapeHtml(msg));
         return;
       }
     } catch {
-      showScanResult('bad', 'Verbindingsfout', 'Probeer opnieuw.');
+      showScanResult('bad', tr('Verbindingsfout', 'Connection error'), tr('Probeer opnieuw.', 'Please try again.'));
       return;
     }
 
     const day     = String(b.date).slice(0, 10);
     const today   = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Amsterdam' }).format(new Date());
     const d       = day.split('-').map(Number);
-    const dateStr = new Date(d[0], d[1] - 1, d[2]).toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' });
+    const dateStr = new Date(d[0], d[1] - 1, d[2]).toLocaleDateString(uiLocale(), { weekday: 'long', day: 'numeric', month: 'long' });
     const details =
       '<table>' +
-      '<tr><td>Naam</td><td><strong>' + escapeHtml(b.customer_name) + '</strong></td></tr>' +
-      '<tr><td>Sessie</td><td>' + escapeHtml(b.session_name) + '</td></tr>' +
-      '<tr><td>Wanneer</td><td>' + escapeHtml(dateStr) + ' · ' + escapeHtml(String(b.start_time).slice(0, 5)) + '–' + escapeHtml(String(b.end_time).slice(0, 5)) + '</td></tr>' +
-      '<tr><td>Personen</td><td>' + b.group_size + '</td></tr>' +
-      ((b.kantine_addon_cents || 0) > 0 ? '<tr><td>Combi</td><td>Diner Kantine ✓ (' + b.group_size + 'x)</td></tr>' : '') +
+      '<tr><td>' + tr('Naam', 'Name') + '</td><td><strong>' + escapeHtml(b.customer_name) + '</strong></td></tr>' +
+      '<tr><td>' + tr('Sessie', 'Session') + '</td><td>' + escapeHtml(b.session_name) + '</td></tr>' +
+      '<tr><td>' + tr('Wanneer', 'When') + '</td><td>' + escapeHtml(dateStr) + ' · ' + escapeHtml(String(b.start_time).slice(0, 5)) + '–' + escapeHtml(String(b.end_time).slice(0, 5)) + '</td></tr>' +
+      '<tr><td>' + tr('Personen', 'People') + '</td><td>' + b.group_size + '</td></tr>' +
+      ((b.kantine_addon_cents || 0) > 0 ? '<tr><td>Combi</td><td>' + tr('Diner Kantine', 'Kantine dinner') + ' ✓ (' + b.group_size + 'x)</td></tr>' : '') +
       '</table>' +
-      (day !== today ? '<strong>Let op: dit ticket is voor ' + escapeHtml(dateStr) + ', niet vandaag.</strong>' : '');
+      (day !== today ? '<strong>' + tr('Let op: dit ticket is voor ' + escapeHtml(dateStr) + ', niet vandaag.', 'Note: this ticket is for ' + escapeHtml(dateStr) + ', not today.') + '</strong>' : '');
 
     if (b.checked_in) {
-      showScanResult('warn', 'Al ingecheckt', details);
+      showScanResult('warn', tr('Al ingecheckt', 'Already checked in'), details);
     } else if (day !== today) {
       // Niet groen: een ticket voor een andere dag mag alleen bewust worden ingecheckt
-      showScanResult('warn', day < today ? 'Ticket voor een eerdere dag' : 'Ticket voor een andere dag', details, { bid, sig, name: b.customer_name, otherDay: dateStr });
+      showScanResult('warn', day < today ? tr('Ticket voor een eerdere dag', 'Ticket for an earlier day') : tr('Ticket voor een andere dag', 'Ticket for another day'), details, { bid, sig, name: b.customer_name, otherDay: dateStr });
     } else {
-      showScanResult('ok', 'Geldig ticket', details, { bid, sig, name: b.customer_name });
+      showScanResult('ok', tr('Geldig ticket', 'Valid ticket'), details, { bid, sig, name: b.customer_name });
     }
   }
 
   function showScanResult(type, title, bodyHtml, checkin) {
     let html = '<div class="scan-result ' + type + '"><span class="big">' + title + '</span>' + bodyHtml + '</div>';
-    if (checkin) html += '<button class="btn btn--primary" id="scan-checkin-btn" style="width:100%;margin-top:10px;">✓ Inchecken</button>';
-    html += '<button class="btn btn--outline" id="scan-again-btn" style="width:100%;margin-top:10px;">Scan volgende</button>';
+    if (checkin) html += '<button class="btn btn--primary" id="scan-checkin-btn" style="width:100%;margin-top:10px;">' + tr('✓ Inchecken', '✓ Check in') + '</button>';
+    html += '<button class="btn btn--outline" id="scan-again-btn" style="width:100%;margin-top:10px;">' + tr('Scan volgende', 'Scan next') + '</button>';
     document.getElementById('scan-result').innerHTML = html;
     const cb = document.getElementById('scan-checkin-btn');
     if (cb) cb.addEventListener('click', () => doTicketCheckin(checkin, cb));
@@ -3198,7 +3238,7 @@
   }
 
   async function doTicketCheckin(c, btnEl) {
-    if (c.otherDay && !confirm('Dit ticket is voor ' + c.otherDay + ', niet voor vandaag. Toch inchecken?')) return;
+    if (c.otherDay && !confirm(tr('Dit ticket is voor ' + c.otherDay + ', niet voor vandaag. Toch inchecken?', 'This ticket is for ' + c.otherDay + ', not today. Check in anyway?'))) return;
     btnEl.disabled = true;
     try {
       const res = await fetch(`/api/checkin/${encodeURIComponent(c.bid)}?sig=${encodeURIComponent(c.sig)}`, {
@@ -3208,11 +3248,11 @@
       const out = await res.json();
       if (!res.ok) {
         btnEl.disabled = false;
-        const msg = out.error === 'Booking is not confirmed' ? 'Deze boeking is nog niet betaald of bevestigd.' : (out.error || 'Probeer opnieuw.');
-        showScanResult('bad', 'Inchecken mislukt', escapeHtml(msg));
+        const msg = out.error === 'Booking is not confirmed' ? tr('Deze boeking is nog niet betaald of bevestigd.', 'This booking has not been paid or confirmed yet.') : (out.error || tr('Probeer opnieuw.', 'Please try again.'));
+        showScanResult('bad', tr('Inchecken mislukt', 'Check-in failed'), escapeHtml(msg));
         return;
       }
-      showScanResult('ok', '✓ Ingecheckt', escapeHtml(c.name) + ' is ingecheckt. Fijne sessie!<br><span style="font-size:12px;opacity:.8;">Camera gaat zo weer aan voor de volgende gast…</span>');
+      showScanResult('ok', tr('✓ Ingecheckt', '✓ Checked in'), escapeHtml(c.name) + tr(' is ingecheckt. Fijne sessie!', ' is checked in. Enjoy the session!') + '<br><span style="font-size:12px;opacity:.8;">' + tr('Camera gaat zo weer aan voor de volgende gast…', 'Camera restarts for the next guest…') + '</span>');
       // Na een geslaagde check-in vanzelf door naar de volgende gast, tenzij
       // de medewerker intussen iets anders doet
       const shown = document.getElementById('scan-result').innerHTML;
@@ -3222,7 +3262,7 @@
       }, 1500);
     } catch {
       btnEl.disabled = false;
-      showScanResult('bad', 'Verbindingsfout', 'Probeer opnieuw.');
+      showScanResult('bad', tr('Verbindingsfout', 'Connection error'), tr('Probeer opnieuw.', 'Please try again.'));
     }
   }
 
