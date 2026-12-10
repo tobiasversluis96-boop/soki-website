@@ -1140,8 +1140,8 @@
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <label style="font-size:12px;color:var(--text-muted);">Hervat automatisch op:</label>
                 <input type="date" id="subs-resumes-at" style="padding:6px 10px;border:1px solid rgba(0,0,0,.15);border-radius:6px;font-size:13px;" />
-                <button class="btn btn--outline" id="subs-pause-all" style="font-size:13px;padding:8px 14px;">Alle abonnementen pauzeren</button>
-                <button class="btn btn--primary" id="subs-resume-all" style="font-size:13px;padding:8px 14px;">Alle abonnementen hervatten</button>
+                <button class="btn btn--outline admin-only" id="subs-pause-all" style="font-size:13px;padding:8px 14px;">Alle abonnementen pauzeren</button>
+                <button class="btn btn--primary admin-only" id="subs-resume-all" style="font-size:13px;padding:8px 14px;">Alle abonnementen hervatten</button>
               </div>
             </div>
             <div style="padding:14px 20px;font-size:12px;color:var(--text-muted);">
@@ -1149,7 +1149,7 @@
             </div>
           </div>
 
-          <div class="table-card" style="margin-bottom:20px;">
+          <div class="table-card admin-only" style="margin-bottom:20px;">
             <div class="table-card__header"><span class="table-card__title">Strippenkaart (punch pass)</span></div>
             <div id="punch-bundles-editor" style="padding:14px 20px;">
               <div class="loading">Laden…</div>
@@ -1596,7 +1596,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script src="/admin/admin.js?v=20261210-4"></script>
+<script src="/admin/admin.js?v=20261210-5"></script>
 <script src="/js/pw-toggle.js"></script>
 </body>
 </html>

@@ -201,19 +201,19 @@
   });
 
   // Permission → nav view mapping
-  const PERM_NAV = { dashboard: 'revenue', revenue: 'revenue', bookings: 'bookings', slots: 'slots', schedule: 'schedule', customers: 'customers', generate: 'generate', messages: 'messages' };
+  const PERM_NAV = { dashboard: 'revenue', revenue: 'revenue', bookings: 'bookings', slots: 'slots', schedule: 'schedule', scan: 'scan', customers: 'customers', generate: 'generate', messages: 'messages', walkin: 'walkin', subscriptions: 'subscriptions', giftcards: 'giftcards', discounts: 'discounts' };
 
   function applyPermissions() {
     document.querySelectorAll('.nav-item[data-view]').forEach(btn => {
       const view = btn.dataset.view;
-      if (['generate', 'giftcards', 'discounts', 'walkin', 'subscriptions'].includes(view)) {
-        btn.style.display = isAdminUser ? '' : 'none'; return;
-      }
       // Medewerkers: alleen het eigen-wachtwoordblok onder "Medewerkers"
       if (view === 'staff') { btn.style.display = ''; return; }
       const perm = PERM_NAV[view];
       btn.style.display = (!perm || hasPermission(perm)) ? '' : 'none';
     });
+    // Onderdelen binnen een pagina die alleen de beheerder mag (bijv. alle
+    // abonnementen pauzeren, strippenkaartprijzen)
+    document.querySelectorAll('.admin-only').forEach(el => { el.style.display = isAdminUser ? '' : 'none'; });
     const addSlotBtn = document.getElementById('add-slot-btn');
     if (addSlotBtn) addSlotBtn.style.display = isAdminUser ? '' : 'none';
     const kantineCard = document.getElementById('kantine-link-copy');
@@ -234,7 +234,9 @@
     if (hasPermission('messages')) return 'messages';
     if (hasPermission('slots'))    return 'slots';
     if (hasPermission('revenue'))  return 'dashboard';
-    return 'schedule';
+    const other = ['scan', 'walkin', 'subscriptions', 'giftcards', 'discounts', 'generate'].find(v => hasPermission(v));
+    // Geen enkele pagina: alleen het blok om het eigen wachtwoord te wijzigen
+    return other || 'staff';
   }
 
   function showApp() {
@@ -2443,6 +2445,11 @@
     perm_customers: 'Klanten',
     perm_messages:  'Berichten',
     perm_generate:  'Slots genereren',
+    perm_scan:      'Tickets scannen',
+    perm_walkin:    'Walk-in boeken',
+    perm_subscriptions: 'Abonnementen & strippenkaarten',
+    perm_giftcards: 'Cadeaubonnen',
+    perm_discounts: 'Kortingscodes',
   };
 
   async function loadStaff() {

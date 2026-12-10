@@ -5,6 +5,10 @@
  */
 
 const { Pool } = require('pg');
+
+// Toegangsrechten van medewerkers (staff_users.perm_*), zie routes/admin.js
+const STAFF_PERM_COLUMNS = ['perm_revenue', 'perm_bookings', 'perm_slots', 'perm_generate', 'perm_schedule', 'perm_scan',
+  'perm_customers', 'perm_messages', 'perm_walkin', 'perm_subscriptions', 'perm_giftcards', 'perm_discounts'];
 const bcrypt   = require('bcryptjs');
 const stripe   = require('stripe')(process.env.STRIPE_SECRET_KEY);
 
@@ -698,6 +702,10 @@ async function initializeDB() {
   )`);
   // Ná de CREATE: op een verse database bestaat staff_users hierboven nog niet
   await pool.query('ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0');
+  // Per pagina toegang geven. Scannen kon al iedere medewerker, dus standaard aan.
+  await pool.query('ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS perm_scan BOOLEAN DEFAULT TRUE');
+  for (const col of ['perm_walkin', 'perm_subscriptions', 'perm_giftcards', 'perm_discounts'])
+    await pool.query(`ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS ${col} BOOLEAN DEFAULT FALSE`);
 
   await pool.query(`CREATE TABLE IF NOT EXISTS user_milestones (
     id           SERIAL PRIMARY KEY,
@@ -3053,7 +3061,7 @@ const queries = {
 
   // Staff
   getAllStaff: async () => {
-    const { rows } = await pool.query('SELECT id, name, email, is_active, perm_revenue, perm_bookings, perm_slots, perm_generate, perm_schedule, perm_customers, perm_messages, created_at FROM staff_users ORDER BY name');
+    const { rows } = await pool.query(`SELECT id, name, email, is_active, ${STAFF_PERM_COLUMNS.join(', ')}, created_at FROM staff_users ORDER BY name`);
     return rows;
   },
 
@@ -3075,19 +3083,12 @@ const queries = {
     return rows[0];
   },
 
+  // Alleen meegestuurde velden wijzigen (undefined/null = ongewijzigd)
   updateStaffPermissions: async (id, fields) => {
-    await pool.query(`
-      UPDATE staff_users SET
-        is_active      = COALESCE($2, is_active),
-        perm_revenue   = COALESCE($3, perm_revenue),
-        perm_bookings  = COALESCE($4, perm_bookings),
-        perm_slots     = COALESCE($5, perm_slots),
-        perm_generate  = COALESCE($6, perm_generate),
-        perm_schedule  = COALESCE($7, perm_schedule),
-        perm_customers = COALESCE($8, perm_customers),
-        perm_messages  = COALESCE($9, perm_messages)
-      WHERE id = $1
-    `, [id, fields.is_active, fields.perm_revenue, fields.perm_bookings, fields.perm_slots, fields.perm_generate, fields.perm_schedule, fields.perm_customers, fields.perm_messages]);
+    const cols = ['is_active', ...STAFF_PERM_COLUMNS];
+    const sets = cols.map((c, i) => `${c} = COALESCE($${i + 2}, ${c})`).join(', ');
+    const vals = cols.map(c => (typeof fields[c] === 'boolean' ? fields[c] : null));
+    await pool.query(`UPDATE staff_users SET ${sets} WHERE id = $1`, [id, ...vals]);
   },
 
   deleteStaff: async (id) => {

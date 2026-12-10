@@ -55,7 +55,7 @@ async function requireAdmin(req, res, next) {
 
 // ─── Staff auth middleware ─────────────────────────────────────────────────────
 
-const STAFF_PERM_KEYS = ['revenue','bookings','slots','generate','schedule','customers','messages'];
+const STAFF_PERM_KEYS = ['revenue','bookings','slots','generate','schedule','scan','customers','messages','walkin','subscriptions','giftcards','discounts'];
 
 function requireStaff(perm) {
   return async function(req, res, next) {
@@ -439,7 +439,7 @@ function defaultSlotPrice(type, startTime, price) {
   return price;
 }
 
-router.get('/slots', requireStaff('slots'), async (req, res) => {
+router.get('/slots', requireStaff(['slots', 'generate']), async (req, res) => {
   const slots = await queries.getAllSlots(req.query);
   res.json(slots);
 });
@@ -456,7 +456,7 @@ function slotTimesError(date, start, end) {
   return null;
 }
 
-router.post('/slots/bulk', requireAdmin, async (req, res) => {
+router.post('/slots/bulk', requireStaff('generate'), async (req, res) => {
   const { slots } = req.body;
   if (!Array.isArray(slots) || !slots.length)
     return res.status(400).json({ error: 'slots array is required' });
@@ -1281,11 +1281,11 @@ router.post('/staff', requireAdmin, async (req, res) => {
 });
 
 router.patch('/staff/:id', requireAdmin, async (req, res) => {
-  const { is_active, perm_revenue, perm_bookings, perm_slots, perm_generate, perm_schedule, perm_customers, perm_messages } = req.body;
-  await queries.updateStaffPermissions(req.params.id, {
-    is_active, perm_revenue, perm_bookings, perm_slots, perm_generate, perm_schedule, perm_customers, perm_messages,
-  });
-  queries.auditLog({ ...actorOf(req), action: is_active === false ? 'staff_deactivated' : 'staff_updated', target: `staff:${req.params.id}`, ip: req.ip });
+  const fields = {};
+  for (const k of ['is_active', ...STAFF_PERM_KEYS.map(p => 'perm_' + p)])
+    if (typeof req.body[k] === 'boolean') fields[k] = req.body[k];
+  await queries.updateStaffPermissions(req.params.id, fields);
+  queries.auditLog({ ...actorOf(req), action: fields.is_active === false ? 'staff_deactivated' : 'staff_updated', target: `staff:${req.params.id}`, ip: req.ip });
   res.json({ ok: true });
 });
 
@@ -1332,24 +1332,24 @@ router.post('/staff/change-own-password', requireStaff(null), async (req, res) =
 // ─── Subscriptions: list, pause, resume (single + bulk) ────────────────────────
 
 // GET /api/admin/subscriptions - list all subscriptions with user + plan info
-router.get('/subscriptions', requireAdmin, async (req, res) => {
+router.get('/subscriptions', requireStaff('subscriptions'), async (req, res) => {
   const rows = await queries.getAllSubscriptions();
   res.json(rows);
 });
 
 // GET /api/admin/punch-passes - alle verkochte strippenkaarten met klantinfo
-router.get('/punch-passes', requireAdmin, async (req, res) => {
+router.get('/punch-passes', requireStaff('subscriptions'), async (req, res) => {
   const rows = await queries.getAllPunchPasses();
   res.json(rows);
 });
 
-router.get('/gift-cards', requireAdmin, async (req, res) => {
+router.get('/gift-cards', requireStaff('giftcards'), async (req, res) => {
   const cards = await queries.getAllGiftCards();
   res.json(cards);
 });
 
 // GET /api/admin/punch-bundles - punch pass bundles (incl. inactive) for the editor
-router.get('/punch-bundles', requireAdmin, async (req, res) => {
+router.get('/punch-bundles', requireStaff('subscriptions'), async (req, res) => {
   const bundles = await queries.getAllPunchPassBundles();
   res.json(bundles);
 });
@@ -1378,12 +1378,12 @@ router.put('/punch-bundles/:id', requireAdmin, async (req, res) => {
 
 // ─── Discount codes (kortingscodes) ──────────────────────────────────────
 
-router.get('/discount-codes', requireAdmin, async (req, res) => {
+router.get('/discount-codes', requireStaff('discounts'), async (req, res) => {
   const codes = await queries.getAllDiscountCodes();
   res.json(codes);
 });
 
-router.post('/discount-codes', requireAdmin, async (req, res) => {
+router.post('/discount-codes', requireStaff('discounts'), async (req, res) => {
   const code = String(req.body.code || '').trim();
   if (!/^[A-Za-z0-9-]{3,30}$/.test(code))
     return res.status(400).json({ error: 'Code moet 3-30 tekens zijn (letters, cijfers, streepjes).' });
@@ -1414,7 +1414,7 @@ router.post('/discount-codes', requireAdmin, async (req, res) => {
 });
 
 // PATCH /api/admin/discount-codes/:id  { is_active }
-router.patch('/discount-codes/:id', requireAdmin, async (req, res) => {
+router.patch('/discount-codes/:id', requireStaff('discounts'), async (req, res) => {
   const updated = await queries.setDiscountCodeActive(parseInt(req.params.id), !!req.body.is_active);
   if (!updated) return res.status(404).json({ error: 'Code not found' });
   queries.auditLog({ ...actorOf(req), action: 'discount_code_updated', target: `discount_code:${updated.id}`, detail: `active=${updated.is_active}`, ip: req.ip });
@@ -1435,7 +1435,7 @@ function pausePayload(resumesAt) {
 
 // PATCH /api/admin/subscriptions/:id/pause  { resumes_at?: 'YYYY-MM-DD' }
 // PATCH /api/admin/subscriptions/:id/credits  { credits } - saldo handmatig instellen
-router.patch('/subscriptions/:id/credits', requireAdmin, async (req, res) => {
+router.patch('/subscriptions/:id/credits', requireStaff('subscriptions'), async (req, res) => {
   const id = parseInt(req.params.id);
   // null/'' niet als 0 laten tellen: een leeg veld zou het saldo wissen
   const raw = req.body.credits;
@@ -1449,7 +1449,7 @@ router.patch('/subscriptions/:id/credits', requireAdmin, async (req, res) => {
   res.json({ ok: true, credits_remaining: updated.credits_remaining });
 });
 
-router.patch('/subscriptions/:id/pause', requireAdmin, async (req, res) => {
+router.patch('/subscriptions/:id/pause', requireStaff('subscriptions'), async (req, res) => {
   const sub = await queries.getSubscriptionById(req.params.id);
   if (!sub) return res.status(404).json({ error: 'Subscription not found' });
   if (!sub.stripe_subscription_id) return res.status(400).json({ error: 'Subscription is not linked to Stripe' });
@@ -1467,7 +1467,7 @@ router.patch('/subscriptions/:id/pause', requireAdmin, async (req, res) => {
 });
 
 // PATCH /api/admin/subscriptions/:id/resume
-router.patch('/subscriptions/:id/resume', requireAdmin, async (req, res) => {
+router.patch('/subscriptions/:id/resume', requireStaff('subscriptions'), async (req, res) => {
   const sub = await queries.getSubscriptionById(req.params.id);
   if (!sub) return res.status(404).json({ error: 'Subscription not found' });
   if (!sub.stripe_subscription_id) return res.status(400).json({ error: 'Subscription is not linked to Stripe' });
@@ -1527,7 +1527,7 @@ router.post('/subscriptions/resume-all', requireAdmin, async (req, res) => {
 // ─── Walk-in booking flow ──────────────────────────────────────────────────
 
 // POST /api/admin/walkin/find-or-create-user  { name, email }
-router.post('/walkin/find-or-create-user', requireAdmin, async (req, res) => {
+router.post('/walkin/find-or-create-user', requireStaff('walkin'), async (req, res) => {
   const name  = String(req.body.name  || '').trim();
   const email = String(req.body.email || '').trim().toLowerCase();
   if (!name || !email) return res.status(400).json({ error: 'name and email are required' });
@@ -1542,14 +1542,14 @@ router.post('/walkin/find-or-create-user', requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/walkin/upcoming-slots
-router.get('/walkin/upcoming-slots', requireAdmin, async (req, res) => {
+router.get('/walkin/upcoming-slots', requireStaff('walkin'), async (req, res) => {
   const slots = await queries.getUpcomingSlotsWithSpots();
   res.json(slots.filter(s => s.spots_left > 0));
 });
 
 // POST /api/admin/walkin/book
 // body: { user_id, slot_id, group_size, payment_mode: 'free' | 'stripe_qr' }
-router.post('/walkin/book', requireAdmin, async (req, res) => {
+router.post('/walkin/book', requireStaff('walkin'), async (req, res) => {
   const { user_id, slot_id, payment_mode } = req.body;
   // group_size valideren: een negatieve of niet-numerieke waarde zou via
   // SUM(group_size) alle capaciteitsberekeningen van het slot corrumperen.
@@ -1635,7 +1635,7 @@ router.post('/walkin/book', requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/walkin/booking/:id/status - polling for QR flow
-router.get('/walkin/booking/:id/status', requireAdmin, async (req, res) => {
+router.get('/walkin/booking/:id/status', requireStaff('walkin'), async (req, res) => {
   const booking = await queries.getBookingBasic(req.params.id);
   if (!booking) return res.status(404).json({ error: 'Booking not found' });
   res.json({
