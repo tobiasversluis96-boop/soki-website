@@ -939,7 +939,9 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
 
     // 1. Weekly revenue for last 12 weeks (confirmed bookings + gift card + punch pass sales)
     pool.query(`
-      SELECT week, SUM(revenue_cents)::int AS revenue_cents, SUM(bookings)::int AS bookings
+      -- Ook de komende 8 weken: wat daar staat is al geboekte omzet (future)
+      SELECT week, SUM(revenue_cents)::int AS revenue_cents, SUM(bookings)::int AS bookings,
+             week > TO_CHAR((NOW() AT TIME ZONE 'Europe/Amsterdam')::date, 'IYYY-"W"IW') AS future
       FROM (
         SELECT
           TO_CHAR(ts.date::date, 'IYYY-"W"IW') AS week,
@@ -949,7 +951,7 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
         JOIN time_slots ts ON ts.id = b.time_slot_id
         WHERE b.status IN ('confirmed', 'cancelled')
           AND ts.date >= TO_CHAR(DATE_TRUNC('week', CURRENT_DATE - INTERVAL '11 weeks'), 'YYYY-MM-DD')
-          AND ts.date <= TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD')
+          AND ts.date <= TO_CHAR(CURRENT_DATE + INTERVAL '8 weeks', 'YYYY-MM-DD')
         UNION ALL
         SELECT
           TO_CHAR((g.created_at AT TIME ZONE 'Europe/Amsterdam')::date, 'IYYY-"W"IW') AS week,
@@ -967,6 +969,13 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
         WHERE p.stripe_payment_intent_id IS NOT NULL
           AND p.refunded_at IS NULL
           AND p.created_at >= DATE_TRUNC('week', CURRENT_DATE - INTERVAL '11 weeks')
+        UNION ALL
+        SELECT
+          TO_CHAR((m.paid_at AT TIME ZONE 'Europe/Amsterdam')::date, 'IYYY-"W"IW') AS week,
+          m.amount_cents - m.refunded_cents AS revenue_cents,
+          0 AS bookings
+        FROM membership_payments m
+        WHERE m.paid_at >= DATE_TRUNC('week', CURRENT_DATE - INTERVAL '11 weeks')
       ) x
       GROUP BY week
       ORDER BY week
@@ -1067,13 +1076,21 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
 
     // 6. Subscription MRR + active member counts
     pool.query(`
+      -- MRR op wat leden echt betalen (laatste betaalde factuur), niet de
+      -- huidige planprijs: bestaande leden houden vaak hun oude prijs
       SELECT
         p.name AS plan_name,
         p.price_cents,
         p.credits_per_month,
-        COUNT(s.id)::int AS active_count
+        COUNT(s.id)::int AS active_count,
+        COALESCE(SUM(COALESCE(lp.amount_cents, p.price_cents)) FILTER (WHERE s.id IS NOT NULL), 0)::int AS mrr_cents
       FROM subscription_plans p
       LEFT JOIN subscriptions s ON s.plan_id = p.id AND s.status = 'active'
+      LEFT JOIN LATERAL (
+        SELECT amount_cents FROM membership_payments mp
+        WHERE mp.stripe_subscription_id = s.stripe_subscription_id
+        ORDER BY mp.paid_at DESC LIMIT 1
+      ) lp ON TRUE
       GROUP BY p.id, p.name, p.price_cents, p.credits_per_month
       ORDER BY p.price_cents
     `),
@@ -1125,6 +1142,13 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
         WHERE p.stripe_payment_intent_id IS NOT NULL
           AND p.refunded_at IS NULL
           AND p.created_at >= DATE_TRUNC('month', CURRENT_DATE - INTERVAL '11 months')
+        UNION ALL
+        SELECT
+          TO_CHAR(DATE_TRUNC('month', m.paid_at AT TIME ZONE 'Europe/Amsterdam'), 'YYYY-MM') AS month,
+          m.amount_cents - m.refunded_cents AS revenue_cents,
+          0 AS bookings
+        FROM membership_payments m
+        WHERE m.paid_at >= DATE_TRUNC('month', CURRENT_DATE - INTERVAL '11 months')
       ) x
       GROUP BY month
       ORDER BY month
@@ -1132,7 +1156,7 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
   ]);
 
   // Compute MRR
-  const mrr = subscriptionMRR.rows.reduce((sum, p) => sum + (p.price_cents * p.active_count), 0);
+  const mrr = subscriptionMRR.rows.reduce((sum, p) => sum + (p.mrr_cents || 0), 0);
 
   // ── Prognose lopende maand ──
   // Niet lineair extrapoleren op "omzet tot nu ÷ verstreken dagen": sessies in
@@ -1161,6 +1185,9 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
       UNION ALL
       SELECT (p.created_at AT TIME ZONE 'Europe/Amsterdam')::date, p.price_cents::bigint
       FROM punch_passes p WHERE p.stripe_payment_intent_id IS NOT NULL AND p.refunded_at IS NULL
+      UNION ALL
+      SELECT (m.paid_at AT TIME ZONE 'Europe/Amsterdam')::date, (m.amount_cents - m.refunded_cents)::bigint
+      FROM membership_payments m
     )
     SELECT
       (SELECT COALESCE(SUM(cents), 0) FROM booking_rev, nl
@@ -1201,6 +1228,15 @@ router.get('/analytics/enhanced', requireStaff('revenue'), async (req, res) => {
   } catch (err) {
     console.error('Enhanced analytics error:', err.message);
     res.status(500).json({ error: 'Analytics konden niet worden geladen.' });
+  }
+});
+
+router.get('/analytics/insights', requireStaff('revenue'), async (req, res) => {
+  try {
+    res.json(await require('../utils/insights').getInsights(require('../db/database').getPool()));
+  } catch (err) {
+    console.error('Insights error:', err.message);
+    res.status(500).json({ error: 'Inzichten konden niet worden geladen.' });
   }
 });
 

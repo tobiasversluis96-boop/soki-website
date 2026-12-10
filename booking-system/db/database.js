@@ -782,6 +782,26 @@ async function initializeDB() {
   await pool.query('CREATE INDEX IF NOT EXISTS bookings_time_slot_id_idx ON bookings (time_slot_id)');
   await pool.query('CREATE INDEX IF NOT EXISTS bookings_user_id_idx ON bookings (user_id)');
   await pool.query('CREATE INDEX IF NOT EXISTS bookings_payment_intent_idx ON bookings (stripe_payment_intent_id)');
+  // Analytics filteren op datum/status: zonder index groeit elke dashboardload mee met de historie
+  await pool.query('CREATE INDEX IF NOT EXISTS time_slots_date_idx ON time_slots (date)');
+  await pool.query('CREATE INDEX IF NOT EXISTS bookings_status_idx ON bookings (status)');
+  await pool.query('CREATE INDEX IF NOT EXISTS bookings_created_at_idx ON bookings (created_at)');
+  await pool.query('CREATE INDEX IF NOT EXISTS discount_code_uses_booking_idx ON discount_code_uses (booking_id)');
+
+  // Betaalde membershipfacturen (utils/membership-revenue.js): omzet en echte MRR
+  await pool.query(`CREATE TABLE IF NOT EXISTS membership_payments (
+    id                       SERIAL      PRIMARY KEY,
+    stripe_invoice_id        TEXT        UNIQUE NOT NULL,
+    stripe_subscription_id   TEXT        NOT NULL,
+    subscription_id          INTEGER,
+    stripe_payment_intent_id TEXT,
+    amount_cents             INTEGER     NOT NULL,
+    refunded_cents           INTEGER     NOT NULL DEFAULT 0,
+    billing_reason           TEXT,
+    paid_at                  TIMESTAMPTZ NOT NULL
+  )`);
+  await pool.query('CREATE INDEX IF NOT EXISTS membership_payments_paid_at_idx ON membership_payments (paid_at)');
+  await pool.query('CREATE INDEX IF NOT EXISTS membership_payments_pi_idx ON membership_payments (stripe_payment_intent_id)');
 
   // Max 1 lopend abonnement per gebruiker - afgedwongen op DB-niveau zodat twee
   // parallel afgeronde Checkout-sessies nooit allebei een abonnement opleveren.
@@ -2970,7 +2990,7 @@ const queries = {
   },
 
   getAnalytics: async () => {
-    const [total, confirmed, revenue, giftRevenue, punchRevenue, perType, perWeek, avgGroup, cancelRate, optIns, buddyStats] = await Promise.all([
+    const [total, confirmed, revenue, giftRevenue, punchRevenue, memberRevenue, perType, perWeek, avgGroup, cancelRate, optIns, buddyStats] = await Promise.all([
       pool.query("SELECT COUNT(*)::int AS n FROM bookings WHERE status != 'cancelled'"),
       pool.query("SELECT COUNT(*)::int AS n FROM bookings WHERE status = 'confirmed'"),
       // Alleen echt via Stripe betaalde boekingen, zie utils/revenue.js
@@ -2980,6 +3000,7 @@ const queries = {
       `),
       pool.query('SELECT COALESCE(SUM(initial_amount_cents),0)::int AS n FROM gift_cards WHERE stripe_payment_intent_id IS NOT NULL AND refunded_at IS NULL'),
       pool.query('SELECT COALESCE(SUM(price_cents),0)::int AS n FROM punch_passes WHERE stripe_payment_intent_id IS NOT NULL AND refunded_at IS NULL'),
+      pool.query('SELECT COALESCE(SUM(amount_cents - refunded_cents),0)::int AS n FROM membership_payments'),
       pool.query(`
         SELECT st.name, COUNT(b.id)::int AS count
         FROM session_types st
@@ -3017,7 +3038,8 @@ const queries = {
     return {
       totalBookings:     total.rows[0].n,
       confirmedBookings: confirmed.rows[0].n,
-      totalRevenue:      revenue.rows[0].n + giftRevenue.rows[0].n + punchRevenue.rows[0].n,
+      totalRevenue:      revenue.rows[0].n + giftRevenue.rows[0].n + punchRevenue.rows[0].n + memberRevenue.rows[0].n,
+      membershipRevenue: memberRevenue.rows[0].n,
       giftCardRevenue:   giftRevenue.rows[0].n,
       punchPassRevenue:  punchRevenue.rows[0].n,
       bookingsPerType:   perType.rows,

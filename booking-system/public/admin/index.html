@@ -485,8 +485,25 @@
     .msg-reply-form .btn { width:auto; flex-shrink:0; }
 
     .chart-bar--current { background: var(--terra) !important; opacity: 1; }
+    .chart-bar--future { background: rgba(217,77,26,0.35); }
+    /* Inzichten */
+    .insights-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px; }
+    .insights-grid .table-card { margin: 0; }
+    .ins-body { padding: 16px 20px; font-size: 13px; color: var(--brown); }
+    .ins-note { font-size: 12px; color: var(--muted); margin-top: 10px; line-height: 1.45; }
+    .ins-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .ins-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 11px; padding: 6px 6px 6px 0; border-bottom: 1px solid var(--border); }
+    .ins-table td { padding: 7px 6px 7px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .ins-table td.num, .ins-table th.num { text-align: right; white-space: nowrap; }
+    .ins-kpis { display: flex; flex-wrap: wrap; gap: 18px; margin-bottom: 12px; }
+    .ins-kpi strong { display: block; font-size: 22px; font-family: 'Barlow Condensed', Arial, sans-serif; color: var(--brown); }
+    .ins-kpi span { font-size: 11px; color: var(--muted); }
+    .ins-warn { color: #C62828; font-weight: 600; }
+    .ins-bar { height: 8px; background: var(--border); border-radius: 4px; overflow: hidden; margin-top: 3px; }
+    .ins-bar > div { height: 100%; background: var(--terra); border-radius: 4px; }
     @media (max-width: 900px) {
       .dash-two-col { grid-template-columns: 1fr !important; }
+      .insights-grid { grid-template-columns: 1fr; }
     }
     /* ── Mobiel menu ── */
     .topbar__left { display: flex; align-items: center; gap: 4px; }
@@ -742,6 +759,10 @@
                 <div style="padding:20px;max-height:380px;overflow-y:auto;" id="forward-view"><div class="loading">Laden…</div></div>
               </div>
             </div>
+
+            <!-- Inzichten om op te sturen (utils/insights.js) -->
+            <div class="section-header" style="margin-top:28px;"><h3>Inzichten</h3></div>
+            <div class="insights-grid" id="insights"><div class="loading">Laden…</div></div>
           </div>
 
           <!-- Staff-only view (no revenue access) -->
@@ -866,8 +887,10 @@
               <button id="schedule-prev" title="Vorige dag">‹</button>
               <input class="schedule-date-input" type="date" id="schedule-date">
               <button id="schedule-next" title="Volgende dag">›</button>
+              <button id="schedule-today" class="btn btn--outline btn--sm" style="margin-left:6px;">Vandaag</button>
             </div>
           </div>
+          <input class="filter-input" type="search" id="schedule-search" placeholder="Zoek op naam of e-mail…" autocomplete="off" style="width:100%;box-sizing:border-box;margin:0 0 12px;">
           <div class="schedule-summary" id="schedule-summary"></div>
           <div id="schedule-note"></div>
           <div id="schedule-slots"></div>
@@ -1571,7 +1594,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script src="/admin/admin.js?v=20261210-1"></script>
+<script src="/admin/admin.js?v=20261210-2"></script>
 <script src="/js/pw-toggle.js"></script>
 </body>
 </html>

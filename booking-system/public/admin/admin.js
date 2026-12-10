@@ -6,10 +6,22 @@
 (function () {
   'use strict';
 
-  let adminToken       = sessionStorage.getItem('soki_admin_token');
+  // Ingelogd blijven: localStorage overleeft het sluiten van de app (iOS-PWA
+  // wist sessionStorage). De token verloopt zelf (12 uur); een verlopen token
+  // wordt bij het openen meteen opgeruimd.
+  const store = {
+    get(k) { try { return localStorage.getItem(k) || sessionStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch { try { sessionStorage.setItem(k, v); } catch {} } },
+    del(k) { try { localStorage.removeItem(k); } catch {} try { sessionStorage.removeItem(k); } catch {} },
+  };
+  let adminToken       = store.get('soki_admin_token');
+  try {
+    const exp = adminToken && JSON.parse(atob(adminToken.split('.')[1])).exp;
+    if (exp && exp * 1000 < Date.now()) { adminToken = null; ['soki_admin_token', 'soki_admin_type', 'soki_staff_perms'].forEach(k => store.del(k)); }
+  } catch { /* onleesbare token: de server weigert hem en logout volgt */ }
   let sessionTypes     = [];
-  let isAdminUser      = sessionStorage.getItem('soki_admin_type') !== 'staff';
-  let staffPermissions = JSON.parse(sessionStorage.getItem('soki_staff_perms') || '[]');
+  let isAdminUser      = store.get('soki_admin_type') !== 'staff';
+  let staffPermissions = JSON.parse(store.get('soki_staff_perms') || '[]');
 
   function hasPermission(perm) {
     return isAdminUser || staffPermissions.includes(perm);
@@ -113,17 +125,17 @@
     adminToken       = res.token;
     isAdminUser      = res.type !== 'staff';
     staffPermissions = res.permissions || [];
-    sessionStorage.setItem('soki_admin_token', res.token);
-    sessionStorage.setItem('soki_admin_type',  res.type || 'admin');
-    sessionStorage.setItem('soki_staff_perms', JSON.stringify(staffPermissions));
+    store.set('soki_admin_token', res.token);
+    store.set('soki_admin_type',  res.type || 'admin');
+    store.set('soki_staff_perms', JSON.stringify(staffPermissions));
     showApp();
   });
 
   function logout() {
     adminToken = null;
-    sessionStorage.removeItem('soki_admin_token');
-    sessionStorage.removeItem('soki_admin_type');
-    sessionStorage.removeItem('soki_staff_perms');
+    store.del('soki_admin_token');
+    store.del('soki_admin_type');
+    store.del('soki_staff_perms');
     document.getElementById('app').style.display = 'none';
     document.getElementById('login-screen').style.display = 'flex';
   }
@@ -342,10 +354,11 @@
       { label: 'Omzet deze maand', value: formatEur(monthRev), mask: true, sub: [
           proj && proj.projected_cents > 0 ? `prognose ${formatEur(proj.projected_cents)}${proj.committed_cents > 0 ? ` (waarvan ${formatEur(proj.committed_cents)} al geboekt)` : ''}` : '',
           `totaal ${formatEur(data.totalRevenue)}`,
-          `waarvan ${formatEur(data.giftCardRevenue)} cadeaubonnen`,
+          `waarvan ${formatEur(data.membershipRevenue || 0)} memberships,`,
+          `${formatEur(data.giftCardRevenue)} cadeaubonnen`,
           `en ${formatEur(data.punchPassRevenue)} strippenkaarten`,
         ].filter(Boolean).join('<br>') },
-      { label: 'Abonnementen',      value: formatEur(enhanced.mrr), mask: true, sub: totalMembers + ' actieve leden' },
+      { label: 'Abonnementen',      value: formatEur(enhanced.mrr), mask: true, sub: totalMembers + ' actieve leden · per maand, op wat leden echt betalen' },
       { label: 'Mailinglijst',      value: data.marketingOptIns ?? 0,  sub: 'opt-ins via het boekingsproces' },
       (() => {
         const b = data.buddies || {};
@@ -371,6 +384,7 @@
     renderForwardView(enhanced.forwardView);
     renderSubscriptions(enhanced.subscriptionPlans, enhanced.mrr);
     renderMonthlyRevenueChart(enhanced.revenuePerMonth, enhanced.currentMonthProjection);
+    loadInsights(enhanced.forwardView);
   }
 
   document.getElementById('revenue-toggle').addEventListener('click', () => {
@@ -380,14 +394,27 @@
 
   function renderRevenueChart(weeks) {
     const maxRev = Math.max(...weeks.map(w => w.revenue_cents), 1);
-    document.getElementById('chart-columns').innerHTML = weeks.map(w => `
-      <div class="chart-col" title="${w.week}: ${formatEur(w.revenue_cents)} · ${w.bookings} boekingen">
+    // ISO-weken: 9 jan 2027 valt in 2027-W01 (2026 heeft een week 53). Het
+    // jaartal tonen bij de eerste week en waar het jaar wisselt. Toekomstige
+    // weken zijn lichter: dat is al geboekte omzet, nog niet gerealiseerd.
+    document.getElementById('chart-columns').innerHTML = weeks.map((w, i) => {
+      const yearChange = i === 0 || weeks[i - 1].week.slice(0, 4) !== w.week.slice(0, 4);
+      const label = w.week.slice(5) + (yearChange ? ` '${w.week.slice(2, 4)}` : '');
+      return `
+      <div class="chart-col" title="${w.week}: ${formatEur(w.revenue_cents)} · ${w.bookings} boekingen${w.future ? ' (al geboekt)' : ''}">
         <div class="chart-bar-value">${w.revenue_cents > 0 ? formatEur(w.revenue_cents) : ''}</div>
-        <div class="chart-bar" style="height:${Math.max(3, w.revenue_cents / maxRev * 120)}px"></div>
-        <div class="chart-label">${w.week.slice(5)}</div>
-      </div>
-    `).join('');
-    scrollChartToLatest('chart-columns');
+        <div class="chart-bar${w.future ? ' chart-bar--future' : ''}" style="height:${Math.max(3, w.revenue_cents / maxRev * 120)}px"></div>
+        <div class="chart-label">${label}${w.future ? '<br><span style="font-size:9px;">geboekt</span>' : ''}</div>
+      </div>`;
+    }).join('');
+    // Naar de huidige week scrollen (rechts daarvan staan de geboekte weken)
+    const wrapW = document.getElementById('chart-columns').closest('.chart-wrap');
+    const firstFuture = weeks.findIndex(w => w.future);
+    if (wrapW) requestAnimationFrame(() => {
+      const cols = document.querySelectorAll('#chart-columns .chart-col');
+      const target = firstFuture > 0 ? cols[firstFuture - 1] : cols[cols.length - 1];
+      if (target) wrapW.scrollLeft = Math.max(0, target.offsetLeft - wrapW.clientWidth / 2);
+    });
     // Update chart title
     const titleEl = document.querySelector('#chart-revenue .table-card__title');
     if (titleEl) titleEl.textContent = 'Omzet per week (\u20AC)';
@@ -505,7 +532,7 @@
         <div style="margin-bottom:16px;">
           <div style="display:flex;justify-content:space-between;margin-bottom:5px;align-items:center;">
             <span style="font-size:12px;font-weight:700;color:var(--brown);">${monthLabel}</span>
-            <span style="font-size:11px;color:var(--muted);">${total} boekingen · ${cancelPct}% geannuleerd</span>
+            <span style="font-size:11px;color:var(--muted);">${total} klanten · ${cancelPct}% van de boekingen geannuleerd</span>
           </div>
           <div style="height:10px;border-radius:5px;overflow:hidden;display:flex;">
             <div style="width:${newPct}%;background:var(--terra);transition:width .4s;" title="Nieuw: ${r.new_customers}"></div>
@@ -564,7 +591,7 @@
         <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--border);">
           <div>
             <div style="font-size:13px;font-weight:700;color:var(--brown);">${escapeHtml(p.plan_name)}</div>
-            <div style="font-size:11px;color:var(--muted);">${isUnlimited ? 'Onbeperkt' : `${p.credits_per_month} credits/maand`} · ${formatEur(p.price_cents)}/maand</div>
+            <div style="font-size:11px;color:var(--muted);">${isUnlimited ? 'Onbeperkt' : `${p.credits_per_month} credits/maand`} · ${formatEur(p.price_cents)}/maand${p.active_count ? ` · <span class="rev-amount">samen ${formatEur(p.mrr_cents || 0)}</span>` : ''}</div>
           </div>
           <div style="text-align:right;">
             <div style="font-size:18px;font-weight:700;color:var(--brown);font-family:'Barlow Condensed',Arial,sans-serif;">${p.active_count}</div>
@@ -576,6 +603,170 @@
       <span style="font-size:13px;font-weight:700;color:var(--brown);">Totaal (${total} leden)</span>
       <span class="rev-amount" style="font-size:16px;font-weight:700;color:var(--terra);">${formatEur(mrr)}/maand</span>
     </div>`;
+  }
+
+  // ─── Inzichten (GET /analytics/insights) ─────────────────────────────────
+  const MONTHS_NL = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+  const DOW_NL = ['', 'ma', 'di', 'wo', 'do', 'vr', 'za', 'zo'];
+  const monthLabel = ym => MONTHS_NL[parseInt(ym.slice(5), 10) - 1] + " '" + ym.slice(2, 4);
+  const pctOf = (n, d) => (d > 0 ? Math.round(n / d * 100) : 0);
+  const insCard = (title, body) => `<div class="table-card"><div class="table-card__header"><span class="table-card__title">${title}</span></div><div class="ins-body">${body}</div></div>`;
+  const money = c => `<span class="rev-amount">${formatEur(c || 0)}</span>`;
+
+  async function loadInsights(forwardView) {
+    const el = document.getElementById('insights');
+    if (!el) return;
+    el.innerHTML = '<div class="loading">Laden…</div>';
+    let d;
+    try { d = await apiOk('/analytics/insights'); } catch (e) {
+      el.innerHTML = `<p style="color:#C62828">Inzichten laden mislukt: ${escapeHtml(e.message)}</p>`;
+      return;
+    }
+    el.innerHTML = [
+      insightCohorts(d.cohorts),
+      insightMemberships(d.memberships, d.openInvoices),
+      insightRevenueMix(d.revenueMix),
+      insightEmptySpots(forwardView || []),
+      insightWaitlist(d.waitlistDemand),
+      insightLeadTime(d.leadTime),
+      insightCheckins(d.checkins),
+      insightGiftCards(d.giftCards),
+      insightDiscounts(d.discountCodes),
+    ].join('');
+  }
+
+  function insightCohorts(rows) {
+    if (!rows.length) return insCard('Komen nieuwe gasten terug?', '<p class="ins-note">Nog geen data.</p>');
+    const today = new Date();
+    const body = `<table class="ins-table"><thead><tr><th>Eerste bezoek</th><th class="num">Nieuw</th><th class="num">≤30 dgn</th><th class="num">≤90 dgn</th><th class="num">Ooit</th></tr></thead><tbody>${
+      rows.map(r => {
+        // Een cohort is pas "af" voor X dagen als het einde van die maand X dagen geleden is
+        const monthEnd = new Date(+r.month.slice(0, 4), +r.month.slice(5), 0);
+        const age = (today - monthEnd) / 86400000;
+        const cell = (n, days) => age < days ? `<span style="color:var(--muted)" title="nog niet compleet">${pctOf(n, r.new_visitors)}%*</span>` : `<strong>${pctOf(n, r.new_visitors)}%</strong>`;
+        return `<tr><td>${monthLabel(r.month)}</td><td class="num">${r.new_visitors}</td><td class="num">${cell(r.back_30, 30)}</td><td class="num">${cell(r.back_90, 90)}</td><td class="num">${pctOf(r.back_ever, r.new_visitors)}%</td></tr>`;
+      }).join('')}</tbody></table>`;
+    const withMedian = rows.filter(r => r.median_days_to_second !== null);
+    const med = withMedian.length ? Math.round(withMedian.reduce((a, r) => a + r.median_days_to_second, 0) / withMedian.length) : null;
+    return insCard('Komen nieuwe gasten terug?', body +
+      `<div class="ins-note">Percentage nieuwe gasten dat binnen 30/90 dagen een tweede keer kwam.${med !== null ? ` Gemiddeld zit er <strong>${med} dagen</strong> tussen bezoek 1 en 2.` : ''} * = maand nog niet compleet. Stuur hierop met een follow-up kort na het eerste bezoek.</div>`);
+  }
+
+  function insightMemberships(m, open) {
+    const s = m.summary;
+    const conv = m.conversion;
+    let body = `<div class="ins-kpis">
+      <div class="ins-kpi"><strong>${s.active}</strong><span>actief</span></div>
+      <div class="ins-kpi"><strong class="${s.past_due ? 'ins-warn' : ''}">${s.past_due}</strong><span>betaling open/mislukt</span></div>
+      <div class="ins-kpi"><strong>${s.cancelling}</strong><span>opgezegd per einde periode</span></div>
+      <div class="ins-kpi"><strong>${pctOf(conv.from_visitors, conv.total)}%</strong><span>van nieuwe leden kwam eerst los (6 mnd)</span></div>
+    </div>
+    <table class="ins-table"><thead><tr><th>Maand</th><th class="num">Nieuw</th><th class="num">Gestopt</th><th class="num">Netto</th></tr></thead><tbody>${
+      m.perMonth.map(r => `<tr><td>${monthLabel(r.month)}</td><td class="num">${r.started}</td><td class="num">${r.ended}</td><td class="num"><strong>${r.started - r.ended >= 0 ? '+' : ''}${r.started - r.ended}</strong></td></tr>`).join('')
+    }</tbody></table>`;
+    if (open === null) {
+      body += '<div class="ins-note">Openstaande facturen konden niet bij Stripe worden opgehaald.</div>';
+    } else {
+      const late = open.filter(i => i.days_open >= 5);
+      body += `<div style="margin-top:14px;font-weight:700;">Facturen 5+ dagen open</div>` + (late.length
+        ? `<table class="ins-table"><tbody>${late.map(i => `<tr><td>${escapeHtml(i.name)}<div style="font-size:11px;color:var(--muted)">${escapeHtml(i.email || '')}</div></td><td class="num">${money(i.amount_cents)}</td><td class="num ${i.days_open >= 10 ? 'ins-warn' : ''}">${i.days_open} dgn${i.attempts > 1 ? ` · ${i.attempts} pogingen` : ''}</td></tr>`).join('')}</tbody></table>`
+        : '<div class="ins-note" style="margin-top:4px;">Geen. SEPA-incasso\'s duren normaal tot ongeveer 5 werkdagen.</div>');
+    }
+    if (m.lowUse.length) {
+      body += `<div style="margin-top:14px;font-weight:700;">Weinig gebruik deze periode</div>
+        <table class="ins-table"><tbody>${m.lowUse.map(u => `<tr><td>${escapeHtml(u.name)}<div style="font-size:11px;color:var(--muted)">${escapeHtml(u.plan_name)} · periode ${u.period_pct}% voorbij</div></td><td class="num">${String(u.credits_remaining).replace('.', ',')} van ${u.credits_per_month} over</td><td class="num" style="color:var(--muted)">${u.last_visit ? 'laatst ' + formatDate(String(u.last_visit).slice(0, 10)) : 'nog niet geweest'}</td></tr>`).join('')}</tbody></table>
+        <div class="ins-note">Leden die hun credits laten liggen zeggen vaker op. Een persoonlijk berichtje of een uitnodiging helpt.</div>`;
+    }
+    return insCard('Memberships', body);
+  }
+
+  function insightRevenueMix(mix) {
+    const parts = [
+      ['tickets', 'Losse sauna-tickets'], ['memberships', 'Memberships'], ['punch_passes', 'Strippenkaarten'],
+      ['gift_cards', 'Cadeaubonnen'], ['kantine', 'Kantine-diners'], ['custom', 'Overig (bijv. massage)'],
+    ];
+    const total = p => parts.reduce((a, [k]) => a + (mix[p][k] || 0), 0);
+    const cur = total('current'), prev = total('previous');
+    const diff = prev > 0 ? Math.round((cur - prev) / prev * 100) : null;
+    const rows = parts.filter(([k]) => mix.current[k] || mix.previous[k]).map(([k, label]) => {
+      const c = mix.current[k] || 0;
+      return `<tr><td>${label}<div class="ins-bar"><div style="width:${pctOf(c, cur)}%"></div></div></td><td class="num">${money(c)}</td><td class="num" style="color:var(--muted)">${money(mix.previous[k] || 0)}</td></tr>`;
+    }).join('');
+    const perVisit = mix.current.visitors > 0 ? Math.round(cur / mix.current.visitors) : 0;
+    return insCard('Omzetmix (laatste 30 dagen)', `
+      <div class="ins-kpis">
+        <div class="ins-kpi"><strong class="rev-amount">${formatEur(cur)}</strong><span>totaal${diff !== null ? ` · ${diff >= 0 ? '+' : ''}${diff}% t.o.v. 30 dagen ervoor` : ''}</span></div>
+        <div class="ins-kpi"><strong>${mix.current.visitors}</strong><span>saunabezoeken</span></div>
+        <div class="ins-kpi"><strong class="rev-amount">${formatEur(perVisit)}</strong><span>omzet per bezoek</span></div>
+      </div>
+      <table class="ins-table"><thead><tr><th></th><th class="num">30 dgn</th><th class="num">ervoor</th></tr></thead><tbody>${rows || '<tr><td colspan="3">Nog geen omzet.</td></tr>'}</tbody></table>
+      <div class="ins-note">Incl. btw. Kantine-diners staan apart: als dat geld naar Kantine gaat, is het geen SOKI-omzet. Omzet per bezoek is alle omzet gedeeld door het aantal bezoeken.</div>`);
+  }
+
+  function insightEmptySpots(slots) {
+    const today = nlDate(new Date());
+    const in7 = nlDate(new Date(Date.now() + 7 * 86400000));
+    const week = slots.filter(s => String(s.date).slice(0, 10) <= in7 && String(s.date).slice(0, 10) >= today && s.capacity > 0);
+    const free = week.reduce((a, s) => a + Math.max(0, s.capacity - s.booked), 0);
+    const cap = week.reduce((a, s) => a + s.capacity, 0);
+    const emptiest = week.filter(s => s.booked / s.capacity < 0.4)
+      .sort((a, b) => a.booked / a.capacity - b.booked / b.capacity).slice(0, 8);
+    const body = `<div class="ins-kpis">
+        <div class="ins-kpi"><strong>${free}</strong><span>vrije plekken komende 7 dagen</span></div>
+        <div class="ins-kpi"><strong>${pctOf(cap - free, cap)}%</strong><span>al gevuld</span></div>
+      </div>` + (emptiest.length
+      ? `<table class="ins-table"><thead><tr><th>Onder 40% gevuld</th><th class="num">Geboekt</th></tr></thead><tbody>${emptiest.map(s => {
+          const d = new Date(String(s.date).slice(0, 10) + 'T12:00:00').toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short' });
+          return `<tr><td>${d} ${escapeHtml(s.start_time)} · ${escapeHtml(s.session_name)}</td><td class="num">${s.booked}/${s.capacity}</td></tr>`;
+        }).join('')}</tbody></table>
+        <div class="ins-note">Kandidaten voor een story, een mail aan je lijst of de Community Rate.</div>`
+      : '<div class="ins-note">Alle sessies zijn minstens 40% gevuld.</div>');
+    return insCard('Lege plekken deze week', body);
+  }
+
+  function insightWaitlist(rows) {
+    const body = rows.length
+      ? `<table class="ins-table"><thead><tr><th>Moment</th><th class="num">Sessies</th><th class="num">Wachtenden</th></tr></thead><tbody>${rows.map(r => `<tr><td>${DOW_NL[r.dow]} ${escapeHtml(r.start_time)} · ${escapeHtml(r.session_name)}</td><td class="num">${r.slots}</td><td class="num"><strong>${r.people}</strong></td></tr>`).join('')}</tbody></table>
+        <div class="ins-note">Personen op de wachtlijst per vast moment (90 dagen terug t/m komende 30). Waar dit steeds terugkomt, loont een extra sessie.</div>`
+      : '<div class="ins-note">Geen wachtlijsten in deze periode.</div>';
+    return insCard('Vraag op de wachtlijst', body);
+  }
+
+  function insightLeadTime(l) {
+    const buckets = [['lt_1d', 'binnen 24 uur'], ['d1_3', '1 tot 3 dagen'], ['d3_7', '3 tot 7 dagen'], ['w1_2', '1 tot 2 weken'], ['gt_2w', 'meer dan 2 weken']];
+    const total = buckets.reduce((a, [k]) => a + (l[k] || 0), 0);
+    if (!total) return insCard('Hoe ver vooruit wordt er geboekt?', '<div class="ins-note">Nog geen data.</div>');
+    const med = l.median_hours;
+    const medTxt = med === null ? '' : med < 48 ? `${Math.max(1, med)} uur` : `${Math.round(med / 24)} dagen`;
+    return insCard('Hoe ver vooruit wordt er geboekt?', `
+      <table class="ins-table"><tbody>${buckets.map(([k, label]) => `<tr><td>${label}<div class="ins-bar"><div style="width:${pctOf(l[k], total)}%"></div></div></td><td class="num"><strong>${pctOf(l[k], total)}%</strong></td></tr>`).join('')}</tbody></table>
+      <div class="ins-note">Bezoekers van de laatste 90 dagen${medTxt ? `; de helft boekt minder dan <strong>${medTxt}</strong> van tevoren` : ''}. Zo weet je hoe kort voor een sessie promotie nog werkt.</div>`);
+  }
+
+  function insightCheckins(rows) {
+    if (!rows.length) return insCard('Check-ins', '<div class="ins-note">Nog geen data.</div>');
+    const booked = rows.reduce((a, r) => a + r.booked, 0), cin = rows.reduce((a, r) => a + r.checked_in, 0);
+    return insCard('Check-ins', `
+      <table class="ins-table"><thead><tr><th>Week</th><th class="num">Geboekt</th><th class="num">Ingecheckt</th></tr></thead><tbody>${rows.map(r => `<tr><td>${r.week.slice(5)}</td><td class="num">${r.booked}</td><td class="num"><strong>${pctOf(r.checked_in, r.booked)}%</strong></td></tr>`).join('')}</tbody></table>
+      <div class="ins-note">Totaal ${pctOf(cin, booked)}% ingecheckt. Een laag percentage kan no-shows betekenen, maar ook dat er niet gescand of afgevinkt wordt. Pas als bijna iedereen wordt ingecheckt, zegt dit iets over no-shows.</div>`);
+  }
+
+  function insightGiftCards(g) {
+    return insCard('Cadeaubonnen', `
+      <div class="ins-kpis">
+        <div class="ins-kpi"><strong class="rev-amount">${formatEur(g.outstanding_cents)}</strong><span>openstaand saldo (${g.outstanding_count} bonnen)</span></div>
+        <div class="ins-kpi"><strong class="rev-amount">${formatEur(g.expiring_60d_cents)}</strong><span>verloopt binnen 60 dagen</span></div>
+        <div class="ins-kpi"><strong>${pctOf(g.redeemed_12m_cents, g.sold_12m_cents)}%</strong><span>van de verkoop (12 mnd) al besteed</span></div>
+      </div>
+      <div class="ins-note">Het openstaande saldo zijn bezoeken die nog komen: al betaald, maar de plek moet nog geleverd worden. Een herinnering aan bonnen die bijna verlopen brengt mensen binnen.</div>`);
+  }
+
+  function insightDiscounts(rows) {
+    const body = rows.length
+      ? `<table class="ins-table"><thead><tr><th>Code</th><th class="num">Gebruikt</th><th class="num">Nieuwe klanten</th><th class="num">Omzet</th></tr></thead><tbody>${rows.map(r => `<tr><td>${escapeHtml(r.code)}${r.is_active ? '' : ' <span style="color:var(--muted);font-size:11px;">(uit)</span>'}</td><td class="num">${r.uses}</td><td class="num">${r.new_customers}</td><td class="num">${money(r.revenue_cents)}</td></tr>`).join('')}</tbody></table>
+        <div class="ins-note">Nieuwe klanten = mensen voor wie dit de eerste boeking was. Zo zie je welke actie echt nieuwe gasten oplevert.</div>`
+      : '<div class="ins-note">Nog geen kortingscodes gebruikt.</div>';
+    return insCard('Kortingscodes', body);
   }
 
   // ─── Bookings ─────────────────────────────────────────────────────────────
@@ -899,7 +1090,13 @@
 
   // ─── Slots ────────────────────────────────────────────────────────────────
   async function loadSlots() {
-    const from = document.getElementById('slot-filter-from').value;
+    // Standaard vanaf vandaag (anders alle slots ooit); leegmaken toont alles
+    const slotFromEl = document.getElementById('slot-filter-from');
+    if (!slotFromEl.dataset.defaulted) {
+      slotFromEl.dataset.defaulted = '1';
+      if (!slotFromEl.value) slotFromEl.value = nlDate(new Date());
+    }
+    const from = slotFromEl.value;
     const to   = document.getElementById('slot-filter-to').value;
     let qs = '';
     if (from) qs += '&from=' + from;
@@ -1269,6 +1466,25 @@
       input.value = d.toISOString().slice(0, 10);
       loadSchedule();
     });
+    document.getElementById('schedule-today').addEventListener('click', () => {
+      input.value = nlDateStr();
+      loadSchedule();
+    });
+    // Zoeken op naam/e-mail binnen de dag (alleen tonen/verbergen, geen request)
+    document.getElementById('schedule-search').addEventListener('input', applyScheduleSearch);
+    // Automatisch verversen (elke minuut) zodat nieuwe boekingen verschijnen,
+    // behalve als iemand op het scherm aan het typen is
+    let scheduleDirty = false;
+    document.getElementById('schedule-slots').addEventListener('input', () => { scheduleDirty = true; });
+    document.getElementById('schedule-note').addEventListener('input', () => { scheduleDirty = true; });
+    window.markScheduleClean = () => { scheduleDirty = false; };
+    setInterval(() => {
+      const view = document.getElementById('view-schedule');
+      if (!adminToken || !view.classList.contains('active') || document.hidden || scheduleDirty) return;
+      const active = document.activeElement;
+      if (active && view.contains(active) && /INPUT|TEXTAREA/.test(active.tagName) && active.id !== 'schedule-search') return;
+      loadSchedule({ silent: true });
+    }, 60000);
     document.getElementById('schedule-next').addEventListener('click', () => {
       const d = new Date(input.value + 'T12:00:00');
       d.setDate(d.getDate() + 1);
@@ -1320,12 +1536,32 @@
     }
   }
 
-  async function loadSchedule() {
+  function applyScheduleSearch() {
+    const q = (document.getElementById('schedule-search').value || '').trim().toLowerCase();
+    document.querySelectorAll('#schedule-slots .slot-card').forEach(card => {
+      let any = false;
+      card.querySelectorAll('.checkin-row').forEach(row => {
+        const hit = !q || row.querySelector('.checkin-row__info').textContent.toLowerCase().includes(q);
+        row.style.display = hit ? '' : 'none';
+        if (hit) any = true;
+      });
+      card.style.display = !q || any ? '' : 'none';
+    });
+  }
+
+  // silent: verversen op de achtergrond zonder "Laden…", zonder de dagnotitie
+  // te overschrijven en op dezelfde scrollpositie
+  async function loadSchedule(opts = {}) {
+    const silent = opts.silent === true;
     const date = document.getElementById('schedule-date').value;
     const slotsEl   = document.getElementById('schedule-slots');
     const summaryEl = document.getElementById('schedule-summary');
-    slotsEl.innerHTML = '<div class="loading">Laden…</div>';
-    summaryEl.innerHTML = '';
+    const scrollY = window.scrollY;
+    if (!silent) {
+      slotsEl.innerHTML = '<div class="loading">Laden…</div>';
+      summaryEl.innerHTML = '';
+      if (window.markScheduleClean) window.markScheduleClean();
+    }
     const reqId = ++scheduleReq;
 
     let rows, noteRow;
@@ -1335,18 +1571,18 @@
         api('/schedule-note?date=' + date).catch(() => null),
       ]);
     } catch {
-      if (reqId === scheduleReq) slotsEl.innerHTML = '<p style="color:#C62828">Fout bij laden.</p>';
+      if (reqId === scheduleReq && !silent) slotsEl.innerHTML = '<p style="color:#C62828">Fout bij laden.</p>';
       return;
     }
     // Snel doorgeklikt: een trager antwoord van een eerdere dag negeren
     if (reqId !== scheduleReq) return;
     if (!Array.isArray(rows)) {
-      slotsEl.innerHTML = '<p style="color:#C62828">' + escapeHtml((rows && rows.error) || 'Fout bij laden.') + '</p>';
+      if (!silent) slotsEl.innerHTML = '<p style="color:#C62828">' + escapeHtml((rows && rows.error) || 'Fout bij laden.') + '</p>';
       return;
     }
 
     // Dagnotitie altijd tonen - ook op dagen zonder sessies
-    renderScheduleNote(date, noteRow);
+    if (!silent) renderScheduleNote(date, noteRow);
 
     // Group rows by slot_id
     const slotMap = new Map();
@@ -1452,6 +1688,8 @@
         </div>
       `;
     }).join('');
+    applyScheduleSearch();
+    if (silent) window.scrollTo(0, scrollY);
   }
 
   // Aufguss-logboek (intern): welke opgieting is er gepland/gedaan, en wat
@@ -2974,12 +3212,28 @@
         showScanResult('bad', 'Inchecken mislukt', escapeHtml(msg));
         return;
       }
-      showScanResult('ok', '✓ Ingecheckt', escapeHtml(c.name) + ' is ingecheckt. Fijne sessie!');
+      showScanResult('ok', '✓ Ingecheckt', escapeHtml(c.name) + ' is ingecheckt. Fijne sessie!<br><span style="font-size:12px;opacity:.8;">Camera gaat zo weer aan voor de volgende gast…</span>');
+      // Na een geslaagde check-in vanzelf door naar de volgende gast, tenzij
+      // de medewerker intussen iets anders doet
+      const shown = document.getElementById('scan-result').innerHTML;
+      setTimeout(() => {
+        if (document.getElementById('view-scan').classList.contains('active')
+            && document.getElementById('scan-result').innerHTML === shown && !scanActive) startTicketScan();
+      }, 1500);
     } catch {
       btnEl.disabled = false;
       showScanResult('bad', 'Verbindingsfout', 'Probeer opnieuw.');
     }
   }
+
+  // Escape sluit het bovenste venster. Keuzevensters (terugbetalen bij
+  // annuleren, bevestigen) hebben hun eigen afhandeling.
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    const open = [...document.querySelectorAll('.modal-overlay.open')]
+      .filter(m => !['refund-modal', 'confirm-modal'].includes(m.id));
+    if (open.length) open[open.length - 1].classList.remove('open');
+  });
 
   // ─── Init ─────────────────────────────────────────────────────────────────
   if (adminToken) {

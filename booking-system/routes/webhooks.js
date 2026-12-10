@@ -4,7 +4,7 @@
  */
 const express = require('express');
 const stripe  = require('stripe')(process.env.STRIPE_SECRET_KEY);
-const { queries } = require('../db/database');
+const { queries, getPool } = require('../db/database');
 const { subscriptionPeriodEnd, invoiceSubscriptionId } = require('../utils/stripe-compat');
 
 const router = express.Router();
@@ -196,6 +196,12 @@ router.post('/stripe', express.raw({ type: 'application/json' }), async (req, re
       case 'invoice.payment_succeeded': {
         const invoice = event.data.object;
         const stripeSubId = invoiceSubscriptionId(invoice);
+        // Membershipomzet vastleggen (idempotent, non-fataal)
+        try {
+          await require('../utils/membership-revenue').recordMembershipPayment(getPool(), invoice);
+        } catch (e) {
+          console.error('Membershipbetaling vastleggen mislukt:', e.message);
+        }
         if (invoice.billing_reason === 'subscription_create' && stripeSubId) {
           // Eerste (SEPA-)incasso alsnog geslaagd: membership vrijgeven
           const activated = await queries.markSubscriptionActive(stripeSubId);
@@ -415,6 +421,7 @@ router.post('/stripe', express.raw({ type: 'application/json' }), async (req, re
       case 'charge.refunded': {
         const charge = event.data.object;
         if (!charge.payment_intent) break;
+        await require('../utils/membership-revenue').recordMembershipRefund(getPool(), charge.payment_intent, charge.amount_refunded);
 
         // Terugbetaling via het admin panel ("Terugbetalen") is al in de DB
         // vastgelegd vóór de Stripe-call: dat is een bewuste refund zonder
