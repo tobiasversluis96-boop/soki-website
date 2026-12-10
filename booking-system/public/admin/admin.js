@@ -56,7 +56,8 @@
     applyLang();
     // Huidige pagina opnieuw opbouwen in de nieuwe taal
     const active = document.querySelector('.nav-item.active[data-view]');
-    if (adminToken && active) showView(active.dataset.view);
+    // Walk-in niet opnieuw opbouwen: dat zou ingevulde gegevens wissen
+    if (adminToken && active && active.dataset.view !== 'walkin') showView(active.dataset.view);
   }));
 
   function hasPermission(perm) {
@@ -2990,6 +2991,19 @@
   let walkinSlot = null;
   let walkinPollTimer = null;
 
+  // Servermeldingen van de walk-in-endpoints leesbaar maken in beide talen
+  function walkinError(msg) {
+    const m = String(msg || '');
+    let x;
+    if (m === 'name and email are required') return tr('Vul naam en e-mail in.', 'Enter a name and email address.');
+    if (m === 'invalid email') return tr('Ongeldig e-mailadres.', 'Invalid email address.');
+    if (/^group_size must be/.test(m)) return tr('Groepsgrootte moet tussen 1 en 15 liggen.', 'Group size must be between 1 and 15.');
+    if ((x = m.match(/^Only (\d+) spot/))) return tr(`Nog maar ${x[1]} plek(ken) vrij.`, `Only ${x[1]} spot(s) left.`);
+    if (m === 'Slot not found') return tr('Sessie niet gevonden.', 'Session not found.');
+    if (m === 'Stripe checkout failed') return tr('Betaallink aanmaken mislukt.', 'Creating the payment link failed.');
+    return m;
+  }
+
   function resetWalkin() {
     walkinUser = null;
     walkinSlot = null;
@@ -3013,12 +3027,12 @@
       const email = document.getElementById('walkin-email').value.trim();
       const msg   = document.getElementById('walkin-user-msg');
       msg.style.color = 'var(--text-muted)';
-      msg.textContent = 'Bezig…';
+      msg.textContent = tr('Bezig…', 'Working…');
       const res = await api('/walkin/find-or-create-user', { method: 'POST', body: JSON.stringify({ name, email }) });
-      if (res.error) { msg.style.color = '#C62828'; msg.textContent = res.error; return; }
+      if (res.error) { msg.style.color = '#C62828'; msg.textContent = walkinError(res.error); return; }
       walkinUser = res.user;
       msg.textContent = '';
-      document.getElementById('walkin-user-label').textContent = `${walkinUser.name} (${walkinUser.email})` + (res.created ? ' - nieuw account' : ' - bestaand account');
+      document.getElementById('walkin-user-label').textContent = `${walkinUser.name} (${walkinUser.email})` + (res.created ? tr(' - nieuw account', ' - new account') : tr(' - bestaand account', ' - existing account'));
       document.getElementById('walkin-step-customer').style.display = 'none';
       document.getElementById('walkin-step-slot').style.display = '';
       loadWalkinSlots();
@@ -3038,19 +3052,19 @@
 
   async function loadWalkinSlots() {
     const listEl = document.getElementById('walkin-slots-list');
-    listEl.innerHTML = '<div style="padding:16px;color:var(--text-muted);font-size:13px;">Slots laden…</div>';
+    listEl.innerHTML = `<div style="padding:16px;color:var(--text-muted);font-size:13px;">${tr('Slots laden…', 'Loading sessions…')}</div>`;
     const slots = await api('/walkin/upcoming-slots');
     if (!Array.isArray(slots) || !slots.length) {
-      listEl.innerHTML = '<div style="padding:16px;color:var(--text-muted);font-size:13px;">Geen aankomende sessies met vrije plekken.</div>';
+      listEl.innerHTML = `<div style="padding:16px;color:var(--text-muted);font-size:13px;">${tr('Geen aankomende sessies met vrije plekken.', 'No upcoming sessions with free spots.')}</div>`;
       return;
     }
     listEl.innerHTML = slots.map(s => {
-      const dateFmt = new Date(s.date).toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short' });
+      const dateFmt = new Date(s.date).toLocaleDateString(uiLocale(), { weekday: 'short', day: 'numeric', month: 'short' });
       const price = formatEur(s.price_cents);
       return `<label style="display:grid;grid-template-columns:auto 1fr auto auto;gap:12px;align-items:center;padding:10px 14px;border-bottom:1px solid rgba(0,0,0,.05);cursor:pointer;">
         <input type="radio" name="walkin-slot" data-slot-id="${s.id}" data-price="${s.price_cents}" data-name="${escapeHtml(s.session_name)}" />
         <div><strong>${escapeHtml(s.session_name)}</strong>${s.edition ? ` <span style="font-size:11px;font-weight:600;color:#B23A0F;">✨ ${escapeHtml(s.edition)}</span>` : ''}<div style="font-size:11px;color:var(--text-muted);">${dateFmt} · ${s.start_time}–${s.end_time}</div></div>
-        <span style="font-size:12px;color:var(--text-muted);">${s.spots_left} vrij</span>
+        <span style="font-size:12px;color:var(--text-muted);">${s.spots_left} ${tr('vrij', 'free')}</span>
         <span style="font-weight:600;">${price}</span>
       </label>`;
     }).join('');
@@ -3068,20 +3082,20 @@
     const mode  = document.querySelector('input[name=walkin-pay]:checked').value;
     const btn   = document.getElementById('walkin-confirm');
     const msg   = document.getElementById('walkin-confirm-msg');
-    btn.disabled = true; msg.textContent = 'Boeking aanmaken…';
+    btn.disabled = true; msg.style.color = ''; msg.textContent = tr('Boeking aanmaken…', 'Creating booking…');
     const res = await api('/walkin/book', { method: 'POST', body: JSON.stringify({
       user_id: walkinUser.id, slot_id: walkinSlot.id, group_size: group, payment_mode: mode,
     })});
     btn.disabled = false;
-    if (res.error) { msg.style.color = '#C62828'; msg.textContent = res.error; return; }
+    if (res.error) { msg.style.color = '#C62828'; msg.textContent = walkinError(res.error); return; }
     msg.textContent = '';
     document.getElementById('walkin-step-pay').style.display = 'none';
     document.getElementById('walkin-step-result').style.display = '';
     if (mode === 'free') {
       document.getElementById('walkin-result-body').innerHTML =
         `<div style="font-size:36px;">✓</div>
-         <div style="margin-top:6px;font-weight:600;color:var(--brown);">Gratis boeking bevestigd</div>
-         <div style="font-size:13px;color:var(--text-muted);margin-top:4px;">Boeking #${res.booking_id} - ${escapeHtml(walkinSlot.name)}</div>`;
+         <div style="margin-top:6px;font-weight:600;color:var(--brown);">${tr('Gratis boeking bevestigd', 'Free booking confirmed')}</div>
+         <div style="font-size:13px;color:var(--text-muted);margin-top:4px;">${tr('Boeking', 'Booking')} #${res.booking_id} - ${escapeHtml(walkinSlot.name)}</div>`;
     } else {
       renderWalkinQR(res.booking_id, res.checkout_url, res.hold_until);
     }
@@ -3090,22 +3104,22 @@
   function renderWalkinQR(bookingId, checkoutUrl, holdUntil) {
     const body = document.getElementById('walkin-result-body');
     body.innerHTML = `
-      <div style="font-weight:600;color:var(--brown);margin-bottom:6px;">Scan om te betalen</div>
-      <div style="font-size:12px;color:var(--text-muted);margin-bottom:14px;">Klant scant met telefoon en betaalt via Stripe.</div>
+      <div style="font-weight:600;color:var(--brown);margin-bottom:6px;">${tr('Scan om te betalen', 'Scan to pay')}</div>
+      <div style="font-size:12px;color:var(--text-muted);margin-bottom:14px;">${tr('Klant scant met telefoon en betaalt via Stripe.', 'The guest scans with their phone and pays via Stripe.')}</div>
       <canvas id="walkin-qr" style="background:#fff;padding:12px;border-radius:8px;"></canvas>
       <div style="margin-top:12px;font-size:12px;color:var(--text-muted);">
-        Slot gereserveerd tot <strong id="walkin-hold-until"></strong>
+        ${tr('Slot gereserveerd tot', 'Spot reserved until')} <strong id="walkin-hold-until"></strong>
       </div>
-      <div id="walkin-poll-status" style="margin-top:14px;font-size:13px;color:var(--terra);font-weight:600;">Wachten op betaling…</div>
+      <div id="walkin-poll-status" style="margin-top:14px;font-size:13px;color:var(--terra);font-weight:600;">${tr('Wachten op betaling…', 'Waiting for payment…')}</div>
       <div style="margin-top:8px;font-size:11px;">
-        <a href="${checkoutUrl}" target="_blank" style="color:var(--terra);">of open link handmatig</a>
+        <a href="${checkoutUrl}" target="_blank" style="color:var(--terra);">${tr('of open link handmatig', 'or open the link manually')}</a>
       </div>`;
     if (window.QRCode && window.QRCode.toCanvas) {
       window.QRCode.toCanvas(document.getElementById('walkin-qr'), checkoutUrl, { width: 220, margin: 1 });
     }
     if (holdUntil) {
       document.getElementById('walkin-hold-until').textContent =
-        new Date(holdUntil).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' });
+        new Date(holdUntil).toLocaleTimeString(uiLocale(), { hour: '2-digit', minute: '2-digit' });
     }
     if (walkinPollTimer) clearInterval(walkinPollTimer);
     walkinPollTimer = setInterval(async () => {
@@ -3115,13 +3129,13 @@
       if (s.status === 'confirmed' || s.payment_status === 'succeeded') {
         clearInterval(walkinPollTimer); walkinPollTimer = null;
         body.innerHTML = `<div style="font-size:44px;color:#2E7D32;">✓</div>
-          <div style="margin-top:8px;font-weight:600;color:var(--brown);">Betaling ontvangen!</div>
-          <div style="font-size:13px;color:var(--text-muted);margin-top:4px;">Boeking #${bookingId} bevestigd.</div>`;
+          <div style="margin-top:8px;font-weight:600;color:var(--brown);">${tr('Betaling ontvangen!', 'Payment received!')}</div>
+          <div style="font-size:13px;color:var(--text-muted);margin-top:4px;">${tr('Boeking', 'Booking')} #${bookingId} ${tr('bevestigd.', 'confirmed.')}</div>`;
       } else if (s.status === 'cancelled') {
         clearInterval(walkinPollTimer); walkinPollTimer = null;
         body.innerHTML = `<div style="font-size:36px;color:#C62828;">✕</div>
-          <div style="margin-top:6px;font-weight:600;color:var(--brown);">Reservering verlopen</div>
-          <div style="font-size:13px;color:var(--text-muted);margin-top:4px;">Het slot is vrijgegeven omdat de betaling niet op tijd binnenkwam.</div>`;
+          <div style="margin-top:6px;font-weight:600;color:var(--brown);">${tr('Reservering verlopen', 'Reservation expired')}</div>
+          <div style="font-size:13px;color:var(--text-muted);margin-top:4px;">${tr('Het slot is vrijgegeven omdat de betaling niet op tijd binnenkwam.', 'The spot has been released because the payment did not arrive in time.')}</div>`;
       }
     }, 3000);
   }

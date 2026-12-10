@@ -260,7 +260,10 @@ router.post('/', requireAuth, async (req, res) => {
         if (slot.is_private)
           return res.status(400).json({ error: 'Promotiecodes zijn niet geldig voor privéverhuur.' });
         discountCode = result.code;
-        discountCents = discountAmount(discountCode, bookingTotal);
+        // Kortingscodes gelden alleen voor het saunadeel: het Kantine-diner
+        // gaat altijd volledig naar Kantine. (Cadeaubonnen zijn een
+        // betaalmiddel en dekken wel het hele bedrag.)
+        discountCents = discountAmount(discountCode, grossTotal - cotenantCents);
       }
     }
   }
