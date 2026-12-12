@@ -183,6 +183,17 @@ router.post('/', requireAuth, async (req, res) => {
     const pct = bookingUser ? Number(bookingUser.discount_pct) || 0 : 0;
     isHuurder = pct > 0;
     if (pct > 0) cotenantCents = Math.round(slot.price_cents * pct / 100);
+    // Vrijwilliger (crew): eigen plek gratis, alleen bij reguliere saunasessies
+    // (geen Specials of custom types zoals massage). Extra personen en het
+    // Kantine-diner worden gewoon betaald.
+    // Eén gratis plek per sessie: een tweede crewboeking voor hetzelfde slot
+    // (bijv. voor een vriend op eigen naam) wordt gewoon betaald.
+    if (bookingUser && bookingUser.is_volunteer && !isSpecial(slot) && !isCustom(slot)) {
+      const { rows: own } = await getPool().query(
+        `SELECT 1 FROM bookings WHERE user_id = $1 AND time_slot_id = $2 AND status = 'confirmed' LIMIT 1`,
+        [req.user.userId, slot_id]);
+      if (!own.length) cotenantCents = slot.price_cents;
+    }
   }
 
   // Combi ticket Kantine: 2-gangendiner, €12 p.p. - huurders (accounts met

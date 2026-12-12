@@ -848,6 +848,16 @@ router.get('/kantine-link', requireAdmin, async (_req, res) => {
   res.json({ url: `${process.env.BASE_URL || 'http://localhost:3001'}/kantine?key=${key}` });
 });
 
+// PATCH /api/admin/customers/:id/volunteer  { on } - vrijwilliger (crew): eigen plek gratis
+router.patch('/customers/:id/volunteer', requireAdmin, async (req, res) => {
+  if (typeof req.body.on !== 'boolean') return res.status(400).json({ error: 'Kies aan of uit.' });
+  const user = await queries.getUserById(req.params.id);
+  if (!user) return res.status(404).json({ error: 'Klant niet gevonden.' });
+  await queries.setUserVolunteer(user.id, req.body.on);
+  queries.auditLog({ ...actorOf(req), action: req.body.on ? 'volunteer_on' : 'volunteer_off', target: `user:${user.id}`, ip: req.ip });
+  res.json({ ok: true, is_volunteer: req.body.on });
+});
+
 // PATCH /api/admin/customers/:id/discount - vaste korting op losse sessies (bv. medehuurders)
 router.patch('/customers/:id/discount', requireAdmin, async (req, res) => {
   const pct = Number(req.body.pct);

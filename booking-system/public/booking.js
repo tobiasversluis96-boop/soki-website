@@ -846,7 +846,13 @@
     var slotPrice = (state.slot && state.slot.price_cents !== undefined && state.slot.price_cents !== null)
       ? state.slot.price_cents
       : state.sessionType.price_cents;
-    if (slotPrice === 0) {
+    // Vrijwilliger (crew): eigen plek bij een reguliere saunasessie is gratis,
+    // dus direct boeken zonder betaalstap. Met extra personen of het
+    // Kantine-diner loopt de gewone betaling (de server rekent de eigen plek af als €0).
+    var volunteerFree = !!(state.user && state.user.is_volunteer) && state.groupSize === 1 && !state.kantineAddon
+      && !(state.slot && (state.slot.is_private || state.slot.is_special || state.slot.is_custom))
+      && !(state.sessionType && state.sessionType.is_custom) && !communityActive();
+    if (slotPrice === 0 || volunteerFree) {
       // Al geboekt (bv. terug en weer verder): geen tweede boeking aanmaken
       if (state.bookingId) { showConfirmation(); return; }
       api('/bookings', {

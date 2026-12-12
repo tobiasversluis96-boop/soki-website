@@ -189,6 +189,8 @@ router.post('/login', async (req, res) => {
     waiver_signed_at: user.waiver_signed_at || null,
     email_verified_at: user.email_verified_at || null,
     marketing_opt_in_at: user.marketing_opt_in_at || null,
+    discount_pct: user.discount_pct || 0,
+    is_volunteer: !!user.is_volunteer,
   } });
 });
 
@@ -225,6 +227,8 @@ router.post('/google', async (req, res) => {
       waiver_signed_at: user.waiver_signed_at || null,
       email_verified_at: user.email_verified_at || new Date().toISOString(),
       marketing_opt_in_at: user.marketing_opt_in_at || null,
+      discount_pct: user.discount_pct || 0,
+      is_volunteer: !!user.is_volunteer,
     } });
   } catch (err) {
     console.error('Google auth error:', err.message);

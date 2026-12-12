@@ -397,6 +397,8 @@ async function initializeDB() {
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS admin_notes_private TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id TEXT');
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS discount_pct INTEGER NOT NULL DEFAULT 0');
+  // Vrijwilligers (crew): eigen plek bij reguliere saunasessies gratis
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS is_volunteer BOOLEAN NOT NULL DEFAULT FALSE');
   await pool.query('ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL');
   await pool.query('ALTER TABLE time_slots ADD COLUMN IF NOT EXISTS is_private BOOLEAN DEFAULT FALSE');
   await pool.query('ALTER TABLE time_slots ADD COLUMN IF NOT EXISTS artist TEXT');
@@ -928,7 +930,7 @@ const queries = {
   },
 
   getUserById: async (id) => {
-    const { rows } = await pool.query('SELECT id, name, email, created_at, waiver_signed_at, email_verified_at, discount_pct, marketing_opt_in_at, pending_email, (password_hash IS NOT NULL) AS has_password FROM users WHERE id = $1', [id]);
+    const { rows } = await pool.query('SELECT id, name, email, created_at, waiver_signed_at, email_verified_at, discount_pct, is_volunteer, marketing_opt_in_at, pending_email, (password_hash IS NOT NULL) AS has_password FROM users WHERE id = $1', [id]);
     return rows[0] || null;
   },
 
@@ -1065,7 +1067,7 @@ const queries = {
 
   getAllUsers: async () => {
     const { rows } = await pool.query(`
-      SELECT u.id, u.name, u.email, u.created_at, u.admin_notes, u.admin_notes_private, u.waiver_signed_at, u.discount_pct,
+      SELECT u.id, u.name, u.email, u.created_at, u.admin_notes, u.admin_notes_private, u.waiver_signed_at, u.discount_pct, u.is_volunteer,
              COUNT(b.id)::int AS booking_count
       FROM users u
       LEFT JOIN bookings b ON b.user_id = u.id AND b.status != 'cancelled'
@@ -1081,6 +1083,10 @@ const queries = {
 
   updateUserPrivateNotes: async (userId, notes) => {
     await pool.query('UPDATE users SET admin_notes_private = $1 WHERE id = $2', [notes, userId]);
+  },
+
+  setUserVolunteer: async (userId, on) => {
+    await pool.query('UPDATE users SET is_volunteer = $1 WHERE id = $2', [!!on, userId]);
   },
 
   setUserDiscount: async (userId, pct) => {
@@ -1125,7 +1131,9 @@ const queries = {
           WHEN b.subscription_id IS NOT NULL THEN 'membership'
           WHEN b.punch_pass_id IS NOT NULL THEN CASE WHEN pp.price_cents = 0 THEN 'free_credits' ELSE 'punch' END
           WHEN b.credits_used > 0 THEN 'membership'
+          WHEN u.is_volunteer AND b.total_cents = 0 AND b.stripe_payment_intent_id IS NULL THEN 'volunteer'
         END           AS pay_source,
+        u.is_volunteer,
         -- Lopend membership van de gast (ook als deze boeking los betaald is)
         (SELECT p.name FROM subscriptions s JOIN subscription_plans p ON p.id = s.plan_id
           WHERE s.user_id = u.id AND s.status IN ('active', 'past_due')

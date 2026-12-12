@@ -1581,6 +1581,11 @@
   // Label achter de naam in het rooster: waarmee is er geboekt, en is de gast lid
   function payBadge(b) {
     const pill = (bg, fg, text, title) => ` <span title="${escapeHtml(title || '')}" style="display:inline-flex;align-items:center;background:${bg};color:${fg};border-radius:100px;padding:2px 8px;font-size:11px;font-weight:700;margin-left:4px;vertical-align:middle;">${escapeHtml(text)}</span>`;
+    // Crew (vrijwilliger) altijd tonen; bij een gratis crewboeking geen extra label
+    const crew = b.is_volunteer ? pill('#2E2A26', '#F2C299', 'Crew', tr('Vrijwilliger', 'Volunteer')) : '';
+    if (b.pay_source === 'volunteer') return crew;
+    return crew + payLabel();
+    function payLabel() {
     if (b.pay_source === 'membership')
       return pill('#E3F2FD', '#1565C0', tr('Abonnement', 'Membership'), b.member_plan || '');
     if (b.pay_source === 'punch')
@@ -1591,6 +1596,7 @@
     if (b.member_plan)
       return pill('#fff', '#1565C0', tr('Lid', 'Member'), b.member_plan).replace('background:#fff', 'background:#fff;border:1px solid #90CAF9');
     return '';
+    }
   }
 
   function applyScheduleSearch() {
@@ -1672,6 +1678,7 @@
           aufguss_history: r.aufguss_history || null,
           is_community:  !!r.is_community_rate,
           pay_source:    r.pay_source || null,
+          is_volunteer:  !!r.is_volunteer,
           member_plan:   r.member_plan || null,
         });
       }
@@ -1949,15 +1956,18 @@
     const waiverBadge = c.waiver_signed_at
       ? `<span style="background:#E8F5E9;color:#2E7D32;border-radius:100px;padding:2px 8px;font-size:11px;font-weight:700;margin-left:8px;">✓ Waiver</span>`
       : `<span style="background:#FFF3E0;color:#E65100;border-radius:100px;padding:2px 8px;font-size:11px;font-weight:700;margin-left:8px;">⚠ Geen waiver</span>`;
+    const crewBadge = c.is_volunteer
+      ? `<span style="background:#2E2A26;color:#F2C299;border-radius:100px;padding:2px 8px;font-size:11px;font-weight:700;margin-left:8px;">Crew</span>`
+      : '';
     const discountBadge = Number(c.discount_pct) > 0
       ? `<span style="background:#E3F2FD;color:#1565C0;border-radius:100px;padding:2px 8px;font-size:11px;font-weight:700;margin-left:8px;">${c.discount_pct}% korting</span>`
       : '';
-    document.getElementById('customer-modal-meta').innerHTML = escapeHtml(c.email) + ' · Geregistreerd ' + formatDate(c.created_at ? nlDate(new Date(c.created_at)) : '') + waiverBadge + discountBadge;
+    document.getElementById('customer-modal-meta').innerHTML = escapeHtml(c.email) + ' · Geregistreerd ' + formatDate(c.created_at ? nlDate(new Date(c.created_at)) : '') + waiverBadge + discountBadge + crewBadge;
     document.getElementById('customer-modal-bookings').innerHTML = '<div class="loading">Laden…</div>';
     document.getElementById('customer-modal').classList.add('open');
 
     // Credits, korting en AVG-verwijderen zijn alleen voor de admin (backend: requireAdmin)
-    ['customer-modal-delete', 'customer-modal-discount-btn', 'customer-modal-credits-btn'].forEach(btnId => {
+    ['customer-modal-delete', 'customer-modal-discount-btn', 'customer-modal-volunteer-btn', 'customer-modal-credits-btn'].forEach(btnId => {
       const b = document.getElementById(btnId);
       if (b) b.style.display = isAdminUser ? '' : 'none';
     });
@@ -1990,6 +2000,24 @@
         openCustomerDetail(id);
       } catch (e) {
         alert('Korting wijzigen mislukt: ' + (e.message || 'onbekende fout'));
+      }
+    };
+
+    // Vrijwilliger (crew): eigen plek bij reguliere saunasessies gratis
+    const volunteerBtn = document.getElementById('customer-modal-volunteer-btn');
+    volunteerBtn.textContent = c.is_volunteer ? 'Crew uitzetten' : 'Crew (gratis boeken) aanzetten';
+    volunteerBtn.onclick = async function () {
+      const on = !c.is_volunteer;
+      const msg = on
+        ? c.name + ' als crew (vrijwilliger) markeren?\n\nKan dan gratis boeken: alleen de eigen plek, alleen reguliere saunasessies. Extra personen en het Kantine-diner betaalt diegene gewoon. In het rooster staat het label Crew.'
+        : 'Crew uitzetten voor ' + c.name + '? Boekingen die al gemaakt zijn blijven staan.';
+      if (!confirm(msg)) return;
+      try {
+        await apiOk('/customers/' + c.id + '/volunteer', { method: 'PATCH', body: JSON.stringify({ on }) });
+        c.is_volunteer = on;
+        openCustomerDetail(id);
+      } catch (e) {
+        alert('Crew wijzigen mislukt: ' + (e.message || 'onbekende fout'));
       }
     };
 
