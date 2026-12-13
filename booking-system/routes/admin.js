@@ -1281,14 +1281,17 @@ function parseHighlight(body) {
   if (f.cta_url && !/^(https?:\/\/|\/|mailto:[^\s@]+@[^\s@]+|tel:\+?[0-9 ()-]+$)/i.test(f.cta_url))
     return { error: 'De link van de knop moet beginnen met https://, / (bijv. /sessions.html), mailto: (een e-mailadres) of tel:.' };
   if (f.image_path && !/^\/images\/[\w\-./ ]+$/i.test(f.image_path)) return { error: 'Foto-pad moet beginnen met /images/.' };
-  // Foto: data-URL (door de browser al verkleind) of null om te verwijderen
-  if (body.image === null) f.image = null;
-  else if (typeof body.image === 'string') {
-    const m = body.image.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
-    if (!m) return { error: 'Ongeldige foto (gebruik JPG, PNG of WebP).' };
-    f.image = Buffer.from(m[2], 'base64');
-    f.image_type = m[1];
-    if (f.image.length > 5 * 1024 * 1024) return { error: 'Foto is te groot (max 5 MB).' };
+  // Foto's (hoofdfoto en foto naast de uitleg): data-URL (door de browser al
+  // verkleind) of null om te verwijderen
+  for (const key of ['image', 'body_image']) {
+    if (body[key] === null) f[key] = null;
+    else if (typeof body[key] === 'string') {
+      const m = body[key].match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+      if (!m) return { error: 'Ongeldige foto (gebruik JPG, PNG of WebP).' };
+      f[key] = Buffer.from(m[2], 'base64');
+      f[key + '_type'] = m[1];
+      if (f[key].length > 5 * 1024 * 1024) return { error: 'Foto is te groot (max 5 MB).' };
+    }
   }
   return { f };
 }

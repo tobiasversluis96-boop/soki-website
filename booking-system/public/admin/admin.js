@@ -3347,6 +3347,7 @@
     'cta_label_nl', 'cta_label_en', 'cta_url', 'slug'];
   let hlItems = [];
   let hlPhoto;   // undefined = ongewijzigd, null = weghalen, string = nieuwe foto (data-URL)
+  let hlBodyPhoto; // idem, voor de foto naast de uitleg
 
   const hlImageUrl = h => h.has_image ? `/api/highlights/${h.id}/image?v=${h.image_version || 0}` : (h.image_path || '');
 
@@ -3414,8 +3415,8 @@
     loadHighlights();
   }
 
-  function hlSetPreview(url) {
-    const p = document.getElementById('hl-photo-preview');
+  function hlSetPreview(url, id = 'hl-photo-preview') {
+    const p = document.getElementById(id);
     p.style.backgroundImage = url ? `url('${url}')` : '';
     p.textContent = url ? '' : 'Geen foto';
   }
@@ -3429,6 +3430,9 @@
     document.getElementById('hl-error').textContent = '';
     document.getElementById('hl-photo').value = '';
     hlPhoto = undefined;
+    hlBodyPhoto = undefined;
+    document.getElementById('hl-bphoto').value = '';
+    hlSetPreview(h.id && h.has_body_image ? `/api/highlights/${h.id}/image?kind=body&v=${h.body_image_version || 0}` : '', 'hl-bphoto-preview');
     document.getElementById('hl-modal').dataset.imagePath = h.image_path || '';
     document.getElementById('hl-modal').dataset.sortOrder = h.sort_order || 0;
     hlSetPreview(h.id ? hlImageUrl(h) : '');
@@ -3462,6 +3466,16 @@
     try { hlPhoto = await hlResize(file); hlSetPreview(hlPhoto); }
     catch (err) { document.getElementById('hl-error').textContent = err.message; }
   });
+  document.getElementById('hl-bphoto').addEventListener('change', async e => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try { hlBodyPhoto = await hlResize(file); hlSetPreview(hlBodyPhoto, 'hl-bphoto-preview'); }
+    catch (err) { document.getElementById('hl-error').textContent = err.message; }
+  });
+  document.getElementById('hl-bphoto-remove').addEventListener('click', () => {
+    hlBodyPhoto = null;
+    hlSetPreview('', 'hl-bphoto-preview');
+  });
   document.getElementById('hl-photo-remove').addEventListener('click', () => {
     hlPhoto = null;
     document.getElementById('hl-modal').dataset.imagePath = '';
@@ -3476,6 +3490,7 @@
     body.image_path = modal.dataset.imagePath || '';
     body.sort_order = +modal.dataset.sortOrder || 0;
     if (hlPhoto !== undefined) body.image = hlPhoto;
+    if (hlBodyPhoto !== undefined) body.body_image = hlBodyPhoto;
     if (hlPhoto) body.image_path = '';
     const btn = document.getElementById('hl-save');
     btn.disabled = true;

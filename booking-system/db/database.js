@@ -848,6 +848,10 @@ async function initializeDB() {
     created_at       TIMESTAMPTZ DEFAULT NOW(),
     updated_at       TIMESTAMPTZ DEFAULT NOW()
   )`);
+  // Tweede foto naast de uitleg op de infopagina
+  await pool.query('ALTER TABLE highlights ADD COLUMN IF NOT EXISTS body_image BYTEA');
+  await pool.query('ALTER TABLE highlights ADD COLUMN IF NOT EXISTS body_image_type TEXT');
+  await pool.query('ALTER TABLE highlights ADD COLUMN IF NOT EXISTS body_image_updated_at TIMESTAMPTZ');
   // Drie voorbeelden om mee te beginnen, nog onzichtbaar (eenmalig; daarna
   // volledig in het admin te beheren)
   const { rows: hlSeed } = await pool.query(
@@ -912,14 +916,19 @@ const queries = {
     const { rows } = await pool.query(`
       SELECT id, slug, title_nl, title_en, label_nl, label_en, teaser_nl, teaser_en, body_nl, body_en,
              cta_label_nl, cta_label_en, cta_url, image_path, sort_order, is_active,
-             (image IS NOT NULL) AS has_image, EXTRACT(EPOCH FROM image_updated_at)::bigint AS image_version
+             (image IS NOT NULL) AS has_image, EXTRACT(EPOCH FROM image_updated_at)::bigint AS image_version,
+             (body_image IS NOT NULL) AS has_body_image, EXTRACT(EPOCH FROM body_image_updated_at)::bigint AS body_image_version
       FROM highlights ${activeOnly ? 'WHERE is_active' : ''}
       ORDER BY sort_order, id`);
     return rows;
   },
 
-  getHighlightImage: async (id) => {
-    const { rows } = await pool.query('SELECT image, image_type FROM highlights WHERE id = $1 AND image IS NOT NULL', [id]);
+  // kind 'body' = de foto naast de uitleg, anders de hoofdfoto
+  getHighlightImage: async (id, kind) => {
+    const q = kind === 'body'
+      ? 'SELECT body_image AS image, body_image_type AS image_type FROM highlights WHERE id = $1 AND body_image IS NOT NULL'
+      : 'SELECT image, image_type FROM highlights WHERE id = $1 AND image IS NOT NULL';
+    const { rows } = await pool.query(q, [id]);
     return rows[0] || null;
   },
 
@@ -942,6 +951,10 @@ const queries = {
       // null = foto verwijderen, Buffer = nieuwe foto
       await pool.query('UPDATE highlights SET image = $2, image_type = $3, image_updated_at = NOW() WHERE id = $1',
         [row.id, f.image, f.image ? f.image_type : null]);
+    }
+    if (row && f.body_image !== undefined) {
+      await pool.query('UPDATE highlights SET body_image = $2, body_image_type = $3, body_image_updated_at = NOW() WHERE id = $1',
+        [row.id, f.body_image, f.body_image ? f.body_image_type : null]);
     }
     return row || null;
   },

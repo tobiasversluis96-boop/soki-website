@@ -12,6 +12,7 @@ function publicShape(h) {
   const image = h.has_image ? `/api/highlights/${h.id}/image?v=${h.image_version || 0}` : (h.image_path || null);
   return {
     id: h.id, slug: h.slug, image, is_active: h.is_active,
+    body_image: h.has_body_image ? `/api/highlights/${h.id}/image?kind=body&v=${h.body_image_version || 0}` : null,
     title_nl: h.title_nl, title_en: h.title_en || h.title_nl,
     label_nl: h.label_nl, label_en: h.label_en || h.label_nl,
     teaser_nl: h.teaser_nl, teaser_en: h.teaser_en || h.teaser_nl,
@@ -36,7 +37,7 @@ router.get('/', previewAuth, async (req, res) => {
 
 // GET /api/highlights/:id/image - geüploade foto (URL bevat versie, dus lang cachen)
 router.get('/:id(\\d+)/image', async (req, res) => {
-  const img = await queries.getHighlightImage(parseInt(req.params.id, 10));
+  const img = await queries.getHighlightImage(parseInt(req.params.id, 10), req.query.kind);
   if (!img) return res.status(404).end();
   res.set('Content-Type', img.image_type || 'image/jpeg');
   res.set('Cache-Control', 'public, max-age=31536000, immutable');

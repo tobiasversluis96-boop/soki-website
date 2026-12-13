@@ -94,6 +94,13 @@ body.hl-page .nav {
 .hl-hero p { color: rgba(240,239,234,0.9); font-size: 1.1rem; max-width: 46ch; margin: 0; }
 
 .hl-article { max-width: 720px; margin-inline: auto; }
+.hl-article--with-image { max-width: 1100px; }
+.hl-article--with-image .hl-article__grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: var(--space-xl); align-items: start; }
+.hl-article__figure { margin: 0; border-radius: 20px; overflow: hidden; background-color: var(--peach); }
+.hl-article__figure img { width: 100%; height: auto; display: block; }
+@media (max-width: 860px) {
+  .hl-article--with-image .hl-article__grid { grid-template-columns: 1fr; gap: var(--space-lg); }
+}
 .hl-article__body p { font-size: 1.05rem; line-height: 1.75; margin: 0 0 1.2em; }
 .hl-article__actions { display: flex; gap: var(--space-sm); flex-wrap: wrap; margin-top: var(--space-lg); align-items: center; }
 .hl-back { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--text-muted); text-decoration: none; font-size: 0.9rem; margin-bottom: var(--space-lg); }

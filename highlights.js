@@ -146,11 +146,16 @@
           (pick(item, 'teaser') ? '<p>' + esc(pick(item, 'teaser')) + '</p>' : '') +
         '</div>' +
       '</section>' +
-      '<section class="section"><div class="container"><article class="hl-article">' +
+      // Met een foto bij de uitleg: tekst links, foto rechts (mobiel: foto eronder)
+      '<section class="section"><div class="container"><article class="hl-article' + (item.body_image ? ' hl-article--with-image' : '') + '">' +
         '<a class="hl-back" href="/">← ' + esc(ui('back')) + '</a>' +
-        '<div class="hl-article__body">' + paragraphs(pick(item, 'body')) + '</div>' +
-        (cta && item.cta_url ? '<div class="hl-article__actions"><a class="btn btn--primary" href="' + esc(item.cta_url) + '"' +
-          (external ? ' target="_blank" rel="noopener"' : '') + '>' + esc(cta) + '</a></div>' : '') +
+        '<div class="hl-article__grid"><div class="hl-article__text">' +
+          '<div class="hl-article__body">' + paragraphs(pick(item, 'body')) + '</div>' +
+          (cta && item.cta_url ? '<div class="hl-article__actions"><a class="btn btn--primary" href="' + esc(item.cta_url) + '"' +
+            (external ? ' target="_blank" rel="noopener"' : '') + '>' + esc(cta) + '</a></div>' : '') +
+        '</div>' +
+        (item.body_image ? '<figure class="hl-article__figure"><img src="' + esc(item.body_image) + '" alt="' + esc(pick(item, 'title')) + '" loading="lazy" /></figure>' : '') +
+        '</div>' +
       '</article></div></section>';
     var other = document.querySelector('[data-highlights-slider]');
     if (other) {
