@@ -1276,7 +1276,10 @@ function parseHighlight(body) {
   f.slug = String(body.slug || f.title_nl).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
   if (!f.slug) return { error: 'Ongeldig webadres (slug).' };
-  if (f.cta_url && !/^(https?:\/\/|\/)/i.test(f.cta_url)) return { error: 'De link van de knop moet beginnen met https:// of / (bijv. /sessions.html).' };
+  // Alleen een e-mailadres ingevuld: er een mailknop van maken
+  if (f.cta_url && /^[^\s@:/]+@[^\s@]+\.[a-z]{2,}$/i.test(f.cta_url)) f.cta_url = 'mailto:' + f.cta_url;
+  if (f.cta_url && !/^(https?:\/\/|\/|mailto:[^\s@]+@[^\s@]+|tel:\+?[0-9 ()-]+$)/i.test(f.cta_url))
+    return { error: 'De link van de knop moet beginnen met https://, / (bijv. /sessions.html), mailto: (een e-mailadres) of tel:.' };
   if (f.image_path && !/^\/images\/[\w\-./ ]+$/i.test(f.image_path)) return { error: 'Foto-pad moet beginnen met /images/.' };
   // Foto: data-URL (door de browser al verkleind) of null om te verwijderen
   if (body.image === null) f.image = null;

@@ -21,10 +21,14 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
-  // Platte tekst: lege regel = nieuwe alinea, enkele enter = regelafbreking
+  // Platte tekst: lege regel = nieuwe alinea, enkele enter = regelafbreking.
+  // E-mailadressen worden klikbaar.
   function paragraphs(text) {
     return String(text || '').trim().split(/\n\s*\n/).filter(Boolean)
-      .map(function (p) { return '<p>' + esc(p).replace(/\n/g, '<br>') + '</p>'; }).join('');
+      .map(function (p) {
+        return '<p>' + esc(p).replace(/\n/g, '<br>')
+          .replace(/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g, '<a href="mailto:$1">$1</a>') + '</p>';
+      }).join('');
   }
   var ARROW = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>';
 
