@@ -90,6 +90,8 @@ const allowedOrigins = [
   'https://www.sokisocialsauna.nl',
 ];
 app.use(cors({ origin: (origin, cb) => cb(null, !origin || allowedOrigins.includes(origin)) }));
+// Uitgelicht-beheer stuurt een foto mee (base64): ruimere limiet, alleen hier
+app.use('/api/admin/highlights', express.json({ limit: '8mb' }));
 app.use(express.json());
 
 // Rate limiting on auth endpoints
@@ -160,6 +162,7 @@ app.use('/api/auth',     authRoutes);
 app.use('/api/bookings', bookingRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/admin',    adminRoutes);
+app.use('/api/highlights', require('./routes/highlights'));
 app.use('/api/messages', messageRoutes);
 app.use('/api/subscriptions', subscriptionRoutes);
 app.use('/api/waitlist',      waitlistRoutes);
@@ -558,6 +561,8 @@ app.get('/ticket',  (_req, res) => res.sendFile(path.join(__dirname, 'public', '
 app.get('/waiver',      (_req, res) => res.sendFile(path.join(__dirname, 'public', 'waiver.html')));
 app.get('/gift-card',  (_req, res) => res.sendFile(path.join(__dirname, 'public', 'gift-card.html')));
 app.get('/kantine', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'kantine.html')));
+// Infopagina per uitgelicht item (inhoud komt uit /api/highlights/:slug)
+app.get('/special/:slug', (_req, res) => res.sendFile(path.join(__dirname, '..', 'special.html')));
 app.get('/admin',   (_req, res) => res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html')));
 app.get('/admin/*', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html')));
 

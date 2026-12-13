@@ -201,7 +201,7 @@
   });
 
   // Permission → nav view mapping
-  const PERM_NAV = { dashboard: 'revenue', revenue: 'revenue', bookings: 'bookings', slots: 'slots', schedule: 'schedule', scan: 'scan', customers: 'customers', generate: 'generate', messages: 'messages', walkin: 'walkin', subscriptions: 'subscriptions', giftcards: 'giftcards', discounts: 'discounts' };
+  const PERM_NAV = { dashboard: 'revenue', revenue: 'revenue', bookings: 'bookings', slots: 'slots', schedule: 'schedule', scan: 'scan', customers: 'customers', generate: 'generate', messages: 'messages', walkin: 'walkin', subscriptions: 'subscriptions', giftcards: 'giftcards', discounts: 'discounts', highlights: '__admin' };
 
   function applyPermissions() {
     document.querySelectorAll('.nav-item[data-view]').forEach(btn => {
@@ -278,8 +278,8 @@
     const navBtn = document.querySelector('.nav-item[data-view="' + name + '"]');
     if (navBtn) navBtn.classList.add('active');
 
-    const titlesEn = { dashboard: 'Dashboard', revenue: 'Revenue & analytics', bookings: 'Bookings', slots: 'Time slots', schedule: 'Schedule', scan: 'Scan tickets', customers: 'Customers', generate: 'Generate slots', messages: 'Messages', walkin: 'Walk-in booking', subscriptions: 'Memberships', giftcards: 'Gift cards', discounts: 'Discount codes', staff: 'Staff' };
-    const titlesNl = { dashboard: 'Dashboard', revenue: 'Omzet & Analytics', bookings: 'Boekingen', slots: 'Tijdslots', schedule: 'Rooster', scan: 'Scan tickets', customers: 'Klanten', generate: 'Slots genereren', messages: 'Berichten', walkin: 'Walk-in boeken', subscriptions: 'Abonnementen', giftcards: 'Cadeaubonnen', discounts: 'Kortingscodes', staff: 'Medewerkers' };
+    const titlesEn = { dashboard: 'Dashboard', revenue: 'Revenue & analytics', bookings: 'Bookings', slots: 'Time slots', schedule: 'Schedule', scan: 'Scan tickets', customers: 'Customers', generate: 'Generate slots', messages: 'Messages', walkin: 'Walk-in booking', subscriptions: 'Memberships', giftcards: 'Gift cards', discounts: 'Discount codes', highlights: 'Highlights', staff: 'Staff' };
+    const titlesNl = { dashboard: 'Dashboard', revenue: 'Omzet & Analytics', bookings: 'Boekingen', slots: 'Tijdslots', schedule: 'Rooster', scan: 'Scan tickets', customers: 'Klanten', generate: 'Slots genereren', messages: 'Berichten', walkin: 'Walk-in boeken', subscriptions: 'Abonnementen', giftcards: 'Cadeaubonnen', discounts: 'Kortingscodes', highlights: 'Uitgelicht', staff: 'Medewerkers' };
     const titles = adminLang === 'en' ? titlesEn : titlesNl;
     document.getElementById('topbar-title').textContent = titles[name] || name;
 
@@ -297,6 +297,7 @@
     if (name === 'subscriptions') { loadSubscriptions(); loadPunchBundles(); loadPunchPasses(); }
     if (name === 'giftcards')     loadGiftCards();
     if (name === 'discounts')     loadDiscounts();
+    if (name === 'highlights')    loadHighlights();
     if (name === 'staff') {
       // Admin sees full staff management; staff only sees own password change
       const createSection = document.querySelector('#view-staff .table-card');
@@ -3339,6 +3340,154 @@
     const open = [...document.querySelectorAll('.modal-overlay.open')]
       .filter(m => !['refund-modal', 'confirm-modal'].includes(m.id));
     if (open.length) open[open.length - 1].classList.remove('open');
+  });
+
+  // ─── Uitgelicht (specials-slider + infopagina's) ──────────────────────────
+  const HL_FIELDS = ['title_nl', 'title_en', 'label_nl', 'label_en', 'teaser_nl', 'teaser_en', 'body_nl', 'body_en',
+    'cta_label_nl', 'cta_label_en', 'cta_url', 'slug'];
+  let hlItems = [];
+  let hlPhoto;   // undefined = ongewijzigd, null = weghalen, string = nieuwe foto (data-URL)
+
+  const hlImageUrl = h => h.has_image ? `/api/highlights/${h.id}/image?v=${h.image_version || 0}` : (h.image_path || '');
+
+  async function loadHighlights() {
+    const el = document.getElementById('hl-list');
+    el.innerHTML = '<div class="loading">Laden…</div>';
+    try { hlItems = await apiOk('/highlights'); } catch (e) {
+      el.innerHTML = `<p style="color:#C62828">${escapeHtml(e.message)}</p>`;
+      return;
+    }
+    if (!hlItems.length) { el.innerHTML = '<p style="color:var(--muted);padding:16px 0;">Nog geen items. Klik op "+ Nieuw item".</p>'; return; }
+    el.innerHTML = hlItems.map((h, i) => `
+      <div class="hl-row">
+        <div class="hl-thumb" style="background-image:url('${escapeHtml(hlImageUrl(h))}')"></div>
+        <div style="min-width:0;">
+          <div style="font-weight:700;color:var(--brown);">${escapeHtml(h.title_nl)}${h.label_nl ? ` <span style="font-weight:600;font-size:11px;color:#B23A0F;">${escapeHtml(h.label_nl)}</span>` : ''}
+            ${h.is_active ? '' : '<span style="font-size:11px;background:#eee;color:#666;border-radius:100px;padding:2px 8px;margin-left:4px;">Verborgen</span>'}</div>
+          <div style="font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(h.teaser_nl || '')}</div>
+          <a href="/special/${encodeURIComponent(h.slug)}" target="_blank" style="font-size:12px;color:var(--terra);">/special/${escapeHtml(h.slug)}</a>
+        </div>
+        <div class="hl-actions" style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+          <button class="btn btn--outline btn--sm" data-hl-move="${i}" data-dir="-1" ${i === 0 ? 'disabled' : ''} title="Omhoog">↑</button>
+          <button class="btn btn--outline btn--sm" data-hl-move="${i}" data-dir="1" ${i === hlItems.length - 1 ? 'disabled' : ''} title="Omlaag">↓</button>
+          <button class="btn btn--outline btn--sm" data-hl-toggle="${i}">${h.is_active ? 'Verbergen' : 'Tonen'}</button>
+          <button class="btn btn--outline btn--sm" data-hl-edit="${i}">Bewerken</button>
+          <button class="btn btn--outline btn--sm" data-hl-delete="${i}" style="color:#C62828;border-color:#C62828;">Verwijderen</button>
+        </div>
+      </div>`).join('');
+    el.querySelectorAll('[data-hl-edit]').forEach(b => b.onclick = () => openHlModal(hlItems[+b.dataset.hlEdit]));
+    el.querySelectorAll('[data-hl-toggle]').forEach(b => b.onclick = async () => {
+      const h = hlItems[+b.dataset.hlToggle];
+      await hlPut(h, { is_active: !h.is_active });
+    });
+    el.querySelectorAll('[data-hl-move]').forEach(b => b.onclick = async () => {
+      const i = +b.dataset.hlMove, j = i + (+b.dataset.dir);
+      const order = hlItems.slice();
+      [order[i], order[j]] = [order[j], order[i]];
+      // Nieuwe volgorde opslaan als 10, 20, 30... zodat later tussenvoegen kan
+      try {
+        for (let k = 0; k < order.length; k++)
+          if (order[k].sort_order !== (k + 1) * 10) await apiOk('/highlights/' + order[k].id, { method: 'PUT', body: JSON.stringify({ ...hlBody(order[k]), sort_order: (k + 1) * 10 }) });
+      } catch (e) { alert('Volgorde opslaan mislukt: ' + e.message); }
+      loadHighlights();
+    });
+    el.querySelectorAll('[data-hl-delete]').forEach(b => b.onclick = async () => {
+      const h = hlItems[+b.dataset.hlDelete];
+      if (!confirm(`"${h.title_nl}" verwijderen? De infopagina /special/${h.slug} verdwijnt dan ook.`)) return;
+      try { await apiOk('/highlights/' + h.id, { method: 'DELETE' }); } catch (e) { alert('Verwijderen mislukt: ' + e.message); }
+      loadHighlights();
+    });
+  }
+
+  function hlBody(h) {
+    const out = {};
+    HL_FIELDS.forEach(k => { out[k] = h[k] || ''; });
+    out.image_path = h.image_path || '';
+    out.sort_order = h.sort_order || 0;
+    out.is_active = !!h.is_active;
+    return out;
+  }
+
+  async function hlPut(h, changes) {
+    try { await apiOk('/highlights/' + h.id, { method: 'PUT', body: JSON.stringify({ ...hlBody(h), ...changes }) }); }
+    catch (e) { alert('Opslaan mislukt: ' + e.message); }
+    loadHighlights();
+  }
+
+  function hlSetPreview(url) {
+    const p = document.getElementById('hl-photo-preview');
+    p.style.backgroundImage = url ? `url('${url}')` : '';
+    p.textContent = url ? '' : 'Geen foto';
+  }
+
+  function openHlModal(h) {
+    h = h || { is_active: true, sort_order: (hlItems.length + 1) * 10 };
+    document.getElementById('hl-modal-title').textContent = h.id ? 'Item bewerken' : 'Nieuw item';
+    document.getElementById('hl-id').value = h.id || '';
+    HL_FIELDS.forEach(k => { document.getElementById('hl-' + k).value = h[k] || ''; });
+    document.getElementById('hl-active').checked = h.is_active !== false;
+    document.getElementById('hl-error').textContent = '';
+    document.getElementById('hl-photo').value = '';
+    hlPhoto = undefined;
+    document.getElementById('hl-modal').dataset.imagePath = h.image_path || '';
+    document.getElementById('hl-modal').dataset.sortOrder = h.sort_order || 0;
+    hlSetPreview(h.id ? hlImageUrl(h) : '');
+    document.getElementById('hl-modal').classList.add('open');
+  }
+
+  // Foto in de browser verkleinen (max 1600px breed, JPEG): snelle pagina en
+  // klein genoeg om in de database te bewaren
+  function hlResize(file) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, 1600 / img.width);
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * scale);
+        c.height = Math.round(img.height * scale);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(img.src);
+        resolve(c.toDataURL('image/jpeg', 0.84));
+      };
+      img.onerror = () => reject(new Error('Deze foto kan niet worden gelezen.'));
+      img.src = URL.createObjectURL(file);
+    });
+  }
+
+  document.getElementById('hl-new').addEventListener('click', () => openHlModal(null));
+  document.getElementById('hl-cancel').addEventListener('click', () => document.getElementById('hl-modal').classList.remove('open'));
+  document.getElementById('hl-photo').addEventListener('change', async e => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try { hlPhoto = await hlResize(file); hlSetPreview(hlPhoto); }
+    catch (err) { document.getElementById('hl-error').textContent = err.message; }
+  });
+  document.getElementById('hl-photo-remove').addEventListener('click', () => {
+    hlPhoto = null;
+    document.getElementById('hl-modal').dataset.imagePath = '';
+    hlSetPreview('');
+  });
+  document.getElementById('hl-save').addEventListener('click', async () => {
+    const modal = document.getElementById('hl-modal');
+    const id = document.getElementById('hl-id').value;
+    const body = {};
+    HL_FIELDS.forEach(k => { body[k] = document.getElementById('hl-' + k).value; });
+    body.is_active = document.getElementById('hl-active').checked;
+    body.image_path = modal.dataset.imagePath || '';
+    body.sort_order = +modal.dataset.sortOrder || 0;
+    if (hlPhoto !== undefined) body.image = hlPhoto;
+    if (hlPhoto) body.image_path = '';
+    const btn = document.getElementById('hl-save');
+    btn.disabled = true;
+    try {
+      await apiOk(id ? '/highlights/' + id : '/highlights', { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) });
+      modal.classList.remove('open');
+      loadHighlights();
+    } catch (e) {
+      document.getElementById('hl-error').textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   // ─── Init ─────────────────────────────────────────────────────────────────

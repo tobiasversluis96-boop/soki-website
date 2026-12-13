@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SOKI Social Sauna Utrecht</title>
+  <link rel="stylesheet" href="/styles.css?v=20261202-1" />
+  <link rel="stylesheet" href="/highlights.css?v=20261213-1" />
+  <link rel="icon" type="image/png" href="/images/favicon.png" />
+  <script src="/consent.js"></script>
+</head>
+<body class="hl-page">
+
+  <!-- ===== NAVIGATION ===== -->
+  <nav class="nav" id="nav">
+    <div class="container nav__inner">
+      <a href="/index.html" class="nav__logo">
+        <img src="/images/soki-logo-nav.png" alt="SOKI" class="nav__logo-img" />
+      </a>
+
+      <ul class="nav__links">
+        <li><a href="/index.html" data-i18n="nav.home">Home</a></li>
+        <li><a href="/sessions.html" data-i18n="nav.sessions">Sessions</a></li>
+        <li><a href="/membership" data-i18n="nav.membership">Membership</a></li>
+        <li><a href="/about.html" data-i18n="nav.about">About us</a></li>
+        <li><a href="/newsletter.html" data-i18n="nav.newsletter">Newsletter</a></li>
+        <li><a href="/gift-card" data-i18n="nav.giftcard">Gift card</a></li>
+        <li><a href="/rental" data-i18n="nav.rental">Rent SOKI</a></li>
+        <li><a href="/faq.html" data-i18n="nav.faq">FAQ</a></li>
+      </ul>
+
+      <div class="nav__cta">
+        <button class="lang-toggle" onclick="toggleLang()" aria-label="Switch language">NL</button>
+        <a href="/account" class="nav__account" id="navAccount" style="display:none"></a>
+        <a href="/sessions.html" class="btn btn--primary" data-i18n="book.now">Book now</a>
+      </div>
+
+      <button class="nav__toggle" id="navToggle" aria-label="Menu">
+        <span></span><span></span><span></span>
+      </button>
+    </div>
+  </nav>
+
+  <div class="nav__mobile" id="navMobile">
+    <a href="/index.html" data-i18n="nav.home">Home</a>
+    <a href="/sessions.html" data-i18n="nav.sessions">Sessions</a>
+    <a href="/membership" data-i18n="nav.membership">Membership</a>
+    <a href="/about.html" data-i18n="nav.about">About us</a>
+    <a href="/newsletter.html" data-i18n="nav.newsletter">Newsletter</a>
+    <a href="/gift-card" data-i18n="nav.giftcard">Gift card</a>
+    <a href="/rental" data-i18n="nav.rental">Rent SOKI</a>
+    <a href="/faq.html" data-i18n="nav.faq">FAQ</a>
+    <a href="/account" id="navAccountMobile" style="display:none" data-i18n="nav.account">My account</a>
+    <a href="/sessions.html" class="btn btn--primary" style="margin-top:1rem; justify-content:center;" data-i18n="book.now">Book now</a>
+    <button class="lang-toggle" onclick="toggleLang()" style="margin-top:0.5rem;">NL</button>
+  </div>
+
+  <!-- Inhoud komt uit /api/highlights/<slug>, zie highlights.js -->
+  <main id="special-detail"></main>
+
+  <!-- ===== UITGELICHT (specials-slider) ===== -->
+  <section class="section hl-section">
+    <div class="container" data-highlights-slider data-hide-empty>
+      <div class="section-header">
+        <div>
+          <span class="eyebrow" data-hl-i18n="eyebrow">Highlights</span>
+          <h2 data-hl-i18n="title">Something special</h2>
+          <p data-hl-i18n="lead"></p>
+        </div>
+        <div class="hl-arrows">
+          <button class="hl-arrow hl-arrow--prev" type="button" aria-label="Previous"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></button>
+          <button class="hl-arrow hl-arrow--next" type="button" aria-label="Next"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg></button>
+        </div>
+      </div>
+      <div class="hl-track"></div>
+      <div class="hl-dots"></div>
+    </div>
+  </section>
+  <!-- ===== FOOTER ===== -->
+  <footer class="footer">
+    <div class="container">
+      <div class="footer__grid">
+        <div class="footer__brand">
+          <img src="/images/soki-logo-hero.png?v=3" alt="SOKI - sauna van de stad" class="footer__brand-logo" />
+          <p data-i18n="footer.desc">Social sauna, ice bath &amp; listening space in Utrecht. Wellness, culture and community under one roof.</p>
+        </div>
+
+        <div class="footer__col">
+          <h4 data-i18n="footer.navigate">Navigate</h4>
+          <ul>
+            <li><a href="/index.html" data-i18n="nav.home">Home</a></li>
+            <li><a href="/sessions.html" data-i18n="nav.sessions">Sessions</a></li>
+            <li><a href="/about.html" data-i18n="nav.about">About us</a></li>
+            <li><a href="/newsletter.html" data-i18n="nav.newsletter">Newsletter</a></li>
+            <li><a href="/rental" data-i18n="nav.rental">Rent SOKI</a></li>
+            <li><a href="/faq.html" data-i18n="nav.faq">FAQ</a></li>
+            <li><a href="/gift-card" data-i18n="nav.giftcard">Gift card</a></li>
+          </ul>
+        </div>
+
+        <div class="footer__col">
+          <h4 data-i18n="footer.findus">Find us</h4>
+          <ul>
+            <li><a href="#">Europalaan 2B</a></li>
+            <li><a href="#">3526 KS Utrecht</a></li>
+            <li><a href="#">Wed–Thu: 16:00–21:00</a></li>
+            <li><a href="#">Fri: 16:00–23:00</a></li>
+            <li><a href="#">Sat: 10:00–23:00</a></li>
+            <li><a href="#">Sun: 10:00–20:00</a></li>
+            <li><a href="mailto:hello@sokisocialsauna.nl">hello@sokisocialsauna.nl</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer__bottom">
+        <p>© 2026 SOKI Social Sauna · KVK: 42063987 · <a href="/terms" style="color:inherit;text-decoration:underline;">Terms &amp; conditions</a> · <a href="/privacy" style="color:inherit;text-decoration:underline;">Privacy policy</a> · <a href="/cookies" style="color:inherit;text-decoration:underline;">Cookies</a> · <a href="#" onclick="event.preventDefault();if(window.SOKI_CONSENT)window.SOKI_CONSENT.reopen();" style="color:inherit;text-decoration:underline;">Cookie preferences</a></p>
+        <div class="footer__social">
+          <a href="#">Instagram</a>
+          <a href="/newsletter.html">Newsletter</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/translations.js?v=20261204-1"></script>
+  <script src="/main.js?v=20261204-1"></script>
+  <script src="/highlights.js?v=20261213-1"></script>
+</body>
+</html>

@@ -822,6 +822,64 @@ async function initializeDB() {
     console.warn('subscriptions_one_active_per_user_idx niet aangemaakt (bestaande dubbelen?):', e.message);
   }
 
+  // Uitgelicht (specials-slider op de homepage + losse infopagina per item),
+  // beheerd in het admin panel. Foto staat in de database (Railway heeft geen
+  // blijvende schijf); image_path is een alternatief: een bestaande /images-foto.
+  await pool.query(`CREATE TABLE IF NOT EXISTS highlights (
+    id               SERIAL      PRIMARY KEY,
+    slug             TEXT        UNIQUE NOT NULL,
+    title_nl         TEXT        NOT NULL,
+    title_en         TEXT,
+    label_nl         TEXT,
+    label_en         TEXT,
+    teaser_nl        TEXT,
+    teaser_en        TEXT,
+    body_nl          TEXT,
+    body_en          TEXT,
+    cta_label_nl     TEXT,
+    cta_label_en     TEXT,
+    cta_url          TEXT,
+    image            BYTEA,
+    image_type       TEXT,
+    image_path       TEXT,
+    image_updated_at TIMESTAMPTZ,
+    sort_order       INTEGER     NOT NULL DEFAULT 0,
+    is_active        BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_at       TIMESTAMPTZ DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ DEFAULT NOW()
+  )`);
+  // Drie voorbeelden om mee te beginnen, nog onzichtbaar (eenmalig; daarna
+  // volledig in het admin te beheren)
+  const { rows: hlSeed } = await pool.query(
+    `INSERT INTO migration_flags (name) VALUES ('highlights_seed_v1') ON CONFLICT (name) DO NOTHING RETURNING name`);
+  if (hlSeed.length) {
+    const seeds = [
+      ['massage', 'Massage', 'Massage', 'Nieuw', 'New',
+       'Laat je na je saunasessie masseren door onze masseur. Pure ontspanning, van top tot teen.',
+       'Get a massage after your sauna session. Pure relaxation, head to toe.',
+       'Combineer je saunabezoek met een massage.\n\nVul hier meer informatie in: wie de masseur is, welke soorten massage er zijn, hoe lang een behandeling duurt en wat het kost.',
+       'Combine your sauna visit with a massage.\n\nAdd more information here: who the masseur is, which types of massage are offered, how long a treatment takes and what it costs.',
+       'Bekijk beschikbaarheid', 'Check availability', '/sessions.html', '/images/lounge-interior.jpg', 1],
+      ['singles-sauna', 'Singles Sauna', 'Singles Sauna', 'Elke vrijdag', 'Every Friday',
+       'Een sauna-avond voor singles: ontmoet nieuwe mensen in een ontspannen, warme setting.',
+       'A sauna evening for singles: meet new people in a relaxed, warm setting.',
+       'Elke vrijdag is de sauna er voor singles.\n\nVul hier meer informatie in: hoe de avond verloopt, voor wie het is en wat je kunt verwachten.',
+       'Every Friday the sauna is all about singles.\n\nAdd more information here: how the evening works, who it is for and what to expect.',
+       'Boek een plek', 'Book a spot', '/sessions.html', '/images/social-sauna.jpg', 2],
+      ['ambient-sauna', 'Ambient Sauna', 'Ambient Sauna', 'Met DJ', 'With DJ',
+       'Een DJ verandert de sauna in een luisterlounge. Drie uur warmte, muziek en rust.',
+       'A DJ turns the sauna into a listening lounge. Three hours of warmth, music and calm.',
+       'Tijdens Ambient Sauna draait een DJ een rustige set.\n\nVul hier meer informatie in: de artiesten, hoe de avond is opgebouwd en wat je mee moet nemen.',
+       'During Ambient Sauna a DJ plays a calm set.\n\nAdd more information here: the artists, how the evening is structured and what to bring.',
+       'Bekijk het programma', 'View the programme', '/sessions.html', '/images/sauna-stones.jpg', 3],
+    ];
+    for (const r of seeds) {
+      await pool.query(`INSERT INTO highlights (slug, title_nl, title_en, label_nl, label_en, teaser_nl, teaser_en, body_nl, body_en,
+        cta_label_nl, cta_label_en, cta_url, image_path, sort_order, is_active) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,FALSE)
+        ON CONFLICT (slug) DO NOTHING`, r);
+    }
+  }
+
   await seedSessionTypes();
   await seedTimeSlots();
   await seedAdmin();
@@ -846,6 +904,51 @@ const queries = {
   getSessionTypeById: async (id) => {
     const { rows } = await pool.query('SELECT * FROM session_types WHERE id = $1', [id]);
     return rows[0] || null;
+  },
+
+  // ─── Uitgelicht (highlights) ───
+  // Lijst zonder de fotobytes; has_image/image_version voor de foto-URL
+  listHighlights: async ({ activeOnly }) => {
+    const { rows } = await pool.query(`
+      SELECT id, slug, title_nl, title_en, label_nl, label_en, teaser_nl, teaser_en, body_nl, body_en,
+             cta_label_nl, cta_label_en, cta_url, image_path, sort_order, is_active,
+             (image IS NOT NULL) AS has_image, EXTRACT(EPOCH FROM image_updated_at)::bigint AS image_version
+      FROM highlights ${activeOnly ? 'WHERE is_active' : ''}
+      ORDER BY sort_order, id`);
+    return rows;
+  },
+
+  getHighlightImage: async (id) => {
+    const { rows } = await pool.query('SELECT image, image_type FROM highlights WHERE id = $1 AND image IS NOT NULL', [id]);
+    return rows[0] || null;
+  },
+
+  saveHighlight: async (id, f) => {
+    const cols = ['slug', 'title_nl', 'title_en', 'label_nl', 'label_en', 'teaser_nl', 'teaser_en', 'body_nl', 'body_en',
+      'cta_label_nl', 'cta_label_en', 'cta_url', 'image_path', 'sort_order', 'is_active'];
+    const vals = cols.map(c => f[c]);
+    let row;
+    if (id) {
+      const { rows } = await pool.query(
+        `UPDATE highlights SET ${cols.map((c, i) => `${c} = $${i + 2}`).join(', ')}, updated_at = NOW() WHERE id = $1 RETURNING id`,
+        [id, ...vals]);
+      row = rows[0];
+    } else {
+      const { rows } = await pool.query(
+        `INSERT INTO highlights (${cols.join(', ')}) VALUES (${cols.map((_, i) => '$' + (i + 1)).join(', ')}) RETURNING id`, vals);
+      row = rows[0];
+    }
+    if (row && f.image !== undefined) {
+      // null = foto verwijderen, Buffer = nieuwe foto
+      await pool.query('UPDATE highlights SET image = $2, image_type = $3, image_updated_at = NOW() WHERE id = $1',
+        [row.id, f.image, f.image ? f.image_type : null]);
+    }
+    return row || null;
+  },
+
+  deleteHighlight: async (id) => {
+    const { rowCount } = await pool.query('DELETE FROM highlights WHERE id = $1', [id]);
+    return rowCount > 0;
   },
 
   getAllSessionTypes: async () => {

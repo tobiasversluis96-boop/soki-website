@@ -1250,6 +1250,70 @@ router.get('/analytics/insights', requireStaff('revenue'), async (req, res) => {
   }
 });
 
+// ─── Uitgelicht (specials-slider + infopagina's) ─────────────────────────────
+
+router.get('/highlights', requireAdmin, async (_req, res) => {
+  res.json(await queries.listHighlights({ activeOnly: false }));
+});
+
+function parseHighlight(body) {
+  const str = (v, max) => {
+    const t = v === undefined || v === null ? '' : String(v).trim();
+    return t ? t.slice(0, max) : null;
+  };
+  const f = {
+    title_nl: str(body.title_nl, 120), title_en: str(body.title_en, 120),
+    label_nl: str(body.label_nl, 40), label_en: str(body.label_en, 40),
+    teaser_nl: str(body.teaser_nl, 300), teaser_en: str(body.teaser_en, 300),
+    body_nl: str(body.body_nl, 8000), body_en: str(body.body_en, 8000),
+    cta_label_nl: str(body.cta_label_nl, 60), cta_label_en: str(body.cta_label_en, 60),
+    cta_url: str(body.cta_url, 500), image_path: str(body.image_path, 300),
+    sort_order: Number.isInteger(Number(body.sort_order)) ? Number(body.sort_order) : 0,
+    is_active: body.is_active !== false,
+  };
+  if (!f.title_nl) return { error: 'Vul een titel (NL) in.' };
+  // Slug = het adres van de infopagina (/special/<slug>)
+  f.slug = String(body.slug || f.title_nl).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+  if (!f.slug) return { error: 'Ongeldig webadres (slug).' };
+  if (f.cta_url && !/^(https?:\/\/|\/)/i.test(f.cta_url)) return { error: 'De link van de knop moet beginnen met https:// of / (bijv. /sessions.html).' };
+  if (f.image_path && !/^\/images\/[\w\-./ ]+$/i.test(f.image_path)) return { error: 'Foto-pad moet beginnen met /images/.' };
+  // Foto: data-URL (door de browser al verkleind) of null om te verwijderen
+  if (body.image === null) f.image = null;
+  else if (typeof body.image === 'string') {
+    const m = body.image.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+    if (!m) return { error: 'Ongeldige foto (gebruik JPG, PNG of WebP).' };
+    f.image = Buffer.from(m[2], 'base64');
+    f.image_type = m[1];
+    if (f.image.length > 5 * 1024 * 1024) return { error: 'Foto is te groot (max 5 MB).' };
+  }
+  return { f };
+}
+
+async function saveHighlightRoute(req, res, id) {
+  const { f, error } = parseHighlight(req.body || {});
+  if (error) return res.status(400).json({ error });
+  try {
+    const row = await queries.saveHighlight(id, f);
+    if (!row) return res.status(404).json({ error: 'Item niet gevonden.' });
+    queries.auditLog({ ...actorOf(req), action: id ? 'highlight_updated' : 'highlight_created', target: `highlight:${row.id}`, detail: f.slug, ip: req.ip });
+    res.status(id ? 200 : 201).json({ ok: true, id: row.id, slug: f.slug });
+  } catch (e) {
+    if (e.code === '23505') return res.status(409).json({ error: 'Er is al een item met dit webadres. Kies een andere titel of slug.' });
+    throw e;
+  }
+}
+
+router.post('/highlights', requireAdmin, (req, res) => saveHighlightRoute(req, res, null));
+router.put('/highlights/:id', requireAdmin, (req, res) => saveHighlightRoute(req, res, parseInt(req.params.id, 10)));
+
+router.delete('/highlights/:id', requireAdmin, async (req, res) => {
+  const ok = await queries.deleteHighlight(parseInt(req.params.id, 10));
+  if (!ok) return res.status(404).json({ error: 'Item niet gevonden.' });
+  queries.auditLog({ ...actorOf(req), action: 'highlight_deleted', target: `highlight:${req.params.id}`, ip: req.ip });
+  res.json({ ok: true });
+});
+
 // ─── GDPR ─────────────────────────────────────────────────────────────────────
 
 // DELETE /api/admin/customers/:id - anonymise user PII (GDPR erasure)

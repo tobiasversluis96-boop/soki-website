@@ -576,7 +576,15 @@
     }
     /* Telefoon/tablet: iOS zoomt in op velden kleiner dan 16px, en brede
        tabellen (abonnementen, cadeaubonnen) moeten horizontaal kunnen scrollen */
+    .hl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .hl-colhead { font-weight: 700; color: var(--brown); margin: 8px 0 10px; font-size: 13px; }
+    .hl-row { display: grid; grid-template-columns: 96px 1fr auto; gap: 14px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border); }
+    .hl-thumb { width: 96px; aspect-ratio: 4/3; border-radius: 8px; background: #f2ece4 center/cover no-repeat; }
     @media (max-width: 768px) {
+      .hl-grid { grid-template-columns: 1fr; }
+      .hl-row { grid-template-columns: 64px 1fr; }
+      .hl-row .hl-actions { grid-column: 1 / -1; }
+      .hl-thumb { width: 64px; }
       input, select, textarea { font-size: 16px !important; }
       .table-card { overflow-x: auto; -webkit-overflow-scrolling: touch; }
       #change-own-pw-form > div { grid-template-columns: 1fr !important; }
@@ -652,6 +660,9 @@
         </button>
         <button class="nav-item" data-view="discounts">
           <span class="nav-item__icon">%</span> <span data-en="Discount codes">Kortingscodes</span>
+        </button>
+        <button class="nav-item" data-view="highlights">
+          <span class="nav-item__icon">★</span> <span data-en="Highlights">Uitgelicht</span>
         </button>
         <button class="nav-item" data-view="staff">
           <span class="nav-item__icon">👥</span> <span data-en="Staff">Medewerkers</span>
@@ -1260,6 +1271,21 @@
         </div>
 
         <!-- ── Staff view ── -->
+        <!-- ── Uitgelicht (specials-slider homepage + infopagina's) ── -->
+        <div class="view" id="view-highlights">
+          <div class="table-card">
+            <div class="table-card__header">
+              <span class="table-card__title">Uitgelicht</span>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <a class="btn btn--outline btn--sm" href="/specials-test.html" target="_blank">↗ Testpagina bekijken</a>
+                <button class="btn btn--primary btn--sm" id="hl-new">+ Nieuw item</button>
+              </div>
+            </div>
+            <div style="padding:12px 20px;font-size:13px;color:var(--muted);">De kaarten in de specials-slider, in deze volgorde. Elk item heeft een eigen infopagina. Alleen items die op "zichtbaar" staan worden getoond.</div>
+            <div id="hl-list" style="padding:0 20px 20px;"><div class="loading">Laden…</div></div>
+          </div>
+        </div>
+
         <div class="view" id="view-staff">
 
           <!-- Create staff form -->
@@ -1569,6 +1595,53 @@
 </div>
 
 <!-- ── Notes modal ────────────────────────────────────────────────────────── -->
+<div class="modal-overlay" id="hl-modal">
+  <div class="modal" style="max-width:820px">
+    <h3 id="hl-modal-title">Item bewerken</h3>
+    <input type="hidden" id="hl-id">
+    <div class="hl-grid">
+      <div class="hl-col">
+        <div class="hl-colhead">Nederlands</div>
+        <div class="form-group"><label class="form-label">Titel *</label><input class="form-input" id="hl-title_nl" maxlength="120" placeholder="bijv. Massage"></div>
+        <div class="form-group"><label class="form-label">Label op de foto</label><input class="form-input" id="hl-label_nl" maxlength="40" placeholder="bijv. Elke vrijdag"></div>
+        <div class="form-group"><label class="form-label">Korte tekst (op de kaart)</label><textarea class="form-input" id="hl-teaser_nl" maxlength="300" rows="3"></textarea></div>
+        <div class="form-group"><label class="form-label">Uitleg (op de infopagina)</label><textarea class="form-input" id="hl-body_nl" rows="8" placeholder="Lege regel = nieuwe alinea"></textarea></div>
+        <div class="form-group"><label class="form-label">Tekst op de knop</label><input class="form-input" id="hl-cta_label_nl" maxlength="60" placeholder="bijv. Boek nu"></div>
+      </div>
+      <div class="hl-col">
+        <div class="hl-colhead">English <span style="font-weight:400;color:var(--muted)">(leeg = Nederlandse tekst)</span></div>
+        <div class="form-group"><label class="form-label">Title</label><input class="form-input" id="hl-title_en" maxlength="120"></div>
+        <div class="form-group"><label class="form-label">Label on the photo</label><input class="form-input" id="hl-label_en" maxlength="40"></div>
+        <div class="form-group"><label class="form-label">Short text (on the card)</label><textarea class="form-input" id="hl-teaser_en" maxlength="300" rows="3"></textarea></div>
+        <div class="form-group"><label class="form-label">Description (on the info page)</label><textarea class="form-input" id="hl-body_en" rows="8"></textarea></div>
+        <div class="form-group"><label class="form-label">Button text</label><input class="form-input" id="hl-cta_label_en" maxlength="60"></div>
+      </div>
+    </div>
+    <div class="hl-grid" style="margin-top:4px;">
+      <div class="hl-col">
+        <div class="form-group"><label class="form-label">Link van de knop</label><input class="form-input" id="hl-cta_url" maxlength="500" placeholder="/sessions.html of https://..."></div>
+        <div class="form-group"><label class="form-label">Webadres infopagina</label><div style="display:flex;align-items:center;gap:4px;font-size:13px;color:var(--muted);">/special/<input class="form-input" id="hl-slug" maxlength="60" placeholder="automatisch uit de titel" style="flex:1"></div></div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;margin-top:6px;"><input type="checkbox" id="hl-active"> Zichtbaar</label>
+      </div>
+      <div class="hl-col">
+        <div class="form-group">
+          <label class="form-label">Foto</label>
+          <div id="hl-photo-preview" style="aspect-ratio:4/3;background:#f2ece4 center/cover no-repeat;border-radius:10px;margin-bottom:8px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px;">Geen foto</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <label class="btn btn--outline btn--sm" style="cursor:pointer;">Foto kiezen<input type="file" id="hl-photo" accept="image/jpeg,image/png,image/webp" style="display:none"></label>
+            <button type="button" class="btn btn--outline btn--sm" id="hl-photo-remove">Foto weghalen</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="form-error" id="hl-error"></div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn--outline" id="hl-cancel">Annuleren</button>
+      <button type="button" class="btn btn--primary" id="hl-save">Opslaan</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="notes-modal">
   <div class="modal">
     <h3 id="notes-modal-title">Notities</h3>
@@ -1597,7 +1670,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script src="/admin/admin.js?v=20261212-1"></script>
+<script src="/admin/admin.js?v=20261213-1"></script>
 <script src="/js/pw-toggle.js"></script>
 </body>
 </html>
