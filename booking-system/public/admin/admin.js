@@ -201,7 +201,7 @@
   });
 
   // Permission → nav view mapping
-  const PERM_NAV = { dashboard: 'revenue', revenue: 'revenue', bookings: 'bookings', slots: 'slots', schedule: 'schedule', scan: 'scan', customers: 'customers', generate: 'generate', messages: 'messages', walkin: 'walkin', subscriptions: 'subscriptions', giftcards: 'giftcards', discounts: 'discounts', highlights: '__admin' };
+  const PERM_NAV = { dashboard: 'revenue', revenue: 'revenue', bookings: 'bookings', slots: 'slots', schedule: 'schedule', scan: 'scan', customers: 'customers', generate: 'generate', messages: 'messages', walkin: 'walkin', subscriptions: 'subscriptions', giftcards: 'giftcards', discounts: 'discounts', highlights: '__admin', roster: '__admin' };
 
   function applyPermissions() {
     document.querySelectorAll('.nav-item[data-view]').forEach(btn => {
@@ -278,8 +278,8 @@
     const navBtn = document.querySelector('.nav-item[data-view="' + name + '"]');
     if (navBtn) navBtn.classList.add('active');
 
-    const titlesEn = { dashboard: 'Dashboard', revenue: 'Revenue & analytics', bookings: 'Bookings', slots: 'Time slots', schedule: 'Schedule', scan: 'Scan tickets', customers: 'Customers', generate: 'Generate slots', messages: 'Messages', walkin: 'Walk-in booking', subscriptions: 'Memberships', giftcards: 'Gift cards', discounts: 'Discount codes', highlights: 'Highlights', staff: 'Staff' };
-    const titlesNl = { dashboard: 'Dashboard', revenue: 'Omzet & Analytics', bookings: 'Boekingen', slots: 'Tijdslots', schedule: 'Rooster', scan: 'Scan tickets', customers: 'Klanten', generate: 'Slots genereren', messages: 'Berichten', walkin: 'Walk-in boeken', subscriptions: 'Abonnementen', giftcards: 'Cadeaubonnen', discounts: 'Kortingscodes', highlights: 'Uitgelicht', staff: 'Medewerkers' };
+    const titlesEn = { dashboard: 'Dashboard', revenue: 'Revenue & analytics', bookings: 'Bookings', slots: 'Time slots', schedule: 'Schedule', scan: 'Scan tickets', customers: 'Customers', generate: 'Generate slots', messages: 'Messages', walkin: 'Walk-in booking', subscriptions: 'Memberships', giftcards: 'Gift cards', discounts: 'Discount codes', highlights: 'Highlights', roster: 'Staff roster', staff: 'Staff' };
+    const titlesNl = { dashboard: 'Dashboard', revenue: 'Omzet & Analytics', bookings: 'Boekingen', slots: 'Tijdslots', schedule: 'Rooster', scan: 'Scan tickets', customers: 'Klanten', generate: 'Slots genereren', messages: 'Berichten', walkin: 'Walk-in boeken', subscriptions: 'Abonnementen', giftcards: 'Cadeaubonnen', discounts: 'Kortingscodes', highlights: 'Uitgelicht', roster: 'Personeelsrooster', staff: 'Medewerkers' };
     const titles = adminLang === 'en' ? titlesEn : titlesNl;
     document.getElementById('topbar-title').textContent = titles[name] || name;
 
@@ -298,6 +298,7 @@
     if (name === 'giftcards')     loadGiftCards();
     if (name === 'discounts')     loadDiscounts();
     if (name === 'highlights')    loadHighlights();
+    if (name === 'roster')        loadRoster();
     if (name === 'staff') {
       // Admin sees full staff management; staff only sees own password change
       const createSection = document.querySelector('#view-staff .table-card');
@@ -3341,6 +3342,303 @@
       .filter(m => !['refund-modal', 'confirm-modal'].includes(m.id));
     if (open.length) open[open.length - 1].classList.remove('open');
   });
+
+  // ─── Personeelsrooster (routes/roster.js) ─────────────────────────────────
+  const RO_DAYS = ['ma', 'di', 'wo', 'do', 'vr', 'za', 'zo'];
+  const RO_DAYS_LONG = ['Maandag', 'Dinsdag', 'Woensdag', 'Donderdag', 'Vrijdag', 'Zaterdag', 'Zondag'];
+  const RO_ROLES = { eigenaar: 'Eigenaar', werknemer: 'Werknemer', vrijwilliger: 'Vrijwilliger' };
+  let ro = null;            // overzicht komende weken (people, template, weeks)
+  let roSel = null;         // geselecteerde week (maandag)
+  let roArchive = false;    // zijbalk toont archief
+  let roTemplate = [];      // standaardrooster dat bewerkt wordt
+  let roExtra = [];         // vaste uren naast de vloer die bewerkt worden
+
+  const roAdd = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+  const roIsoWeek = d => {
+    const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + 3 - ((x.getUTCDay() + 6) % 7));
+    const y = new Date(Date.UTC(x.getUTCFullYear(), 0, 4));
+    return 1 + Math.round(((x - y) / 86400000 - 3 + ((y.getUTCDay() + 6) % 7)) / 7);
+  };
+  const roShort = d => new Date(d + 'T12:00:00Z').toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const roMin = (a, b) => { const [h1, m1] = a.split(':').map(Number), [h2, m2] = b.split(':').map(Number); let m = h2 * 60 + m2 - h1 * 60 - m1; if (m <= 0) m += 1440; return m; };
+  const roHours = m => String(Math.round(m / 6) / 10).replace('.', ',') + 'u';
+  const roPerson = id => (ro && ro.people.find(p => p.id === id)) || { name: '?', color: '#999' };
+  const roOwners = () => ro.people.filter(p => p.role === 'eigenaar' && p.is_active);
+
+  async function loadRoster() {
+    try { ro = await apiOk('/roster/overview?weeks=13'); } catch (e) {
+      document.getElementById('ro-weeks').innerHTML = `<p style="color:#C62828;padding:16px;">${escapeHtml(e.message)}</p>`;
+      return;
+    }
+    if (!roSel) roSel = ro.this_week;
+    roTemplate = ro.template.map(t => ({ ...t }));
+    roExtra = (ro.extra || []).map(e => ({ ...e }));
+    await roRenderSide();
+    await roShowWeek(roSel);
+    roRenderTemplate();
+    roRenderPeople();
+    roRenderExtra();
+    roLoadHours();
+  }
+
+  function roToggleHtml(week, awayId) {
+    return `<div class="ro-toggle">
+      <button data-ro-away="${week}" data-person="" class="${!awayId ? 'is-on' : ''}">Normaal</button>
+      ${roOwners().map(o => `<button data-ro-away="${week}" data-person="${o.id}" class="ro-away ${awayId === o.id ? 'is-on' : ''}">${escapeHtml(o.name)} weg</button>`).join('')}
+    </div>`;
+  }
+
+  function roBindToggles(scope) {
+    scope.querySelectorAll('[data-ro-away]').forEach(b => b.onclick = async e => {
+      e.stopPropagation();
+      try {
+        await apiOk('/roster/weeks/' + b.dataset.roAway + '/away', { method: 'PUT', body: JSON.stringify({ person_id: b.dataset.person ? +b.dataset.person : null }) });
+      } catch (err) { alert('Wijzigen mislukt: ' + err.message); return; }
+      roSel = b.dataset.roAway;
+      loadRoster();
+    });
+  }
+
+  async function roRenderSide() {
+    const el = document.getElementById('ro-weeks');
+    document.getElementById('ro-side-title').textContent = roArchive ? 'Archief' : 'Komende 13 weken';
+    document.getElementById('ro-archive-toggle').textContent = roArchive ? 'Komende weken' : 'Archief';
+    let rows;
+    if (roArchive) {
+      let arch;
+      try { arch = await apiOk('/roster/archive'); } catch (e) { el.innerHTML = `<p style="color:#C62828;padding:16px;">${escapeHtml(e.message)}</p>`; return; }
+      if (!arch.length) { el.innerHTML = '<p style="color:var(--muted);padding:16px;font-size:13px;">Nog geen weken in het archief.</p>'; return; }
+      rows = arch.map(w => ({ week_start: w.week_start, away_person_id: w.away_person_id, info: `${w.shifts} diensten` }));
+    } else {
+      rows = ro.weeks.map(w => ({ week_start: w.week_start, away_person_id: w.away_person_id,
+        info: roHours(w.shifts.reduce((m, s) => m + roMin(s.start_time, s.end_time), 0)) }));
+    }
+    el.innerHTML = rows.map(w => {
+      const away = w.away_person_id ? roPerson(w.away_person_id) : null;
+      return `<div class="ro-wk ${w.week_start === roSel ? 'is-sel' : ''}" data-ro-week="${w.week_start}">
+        <div class="ro-wk__title">Week ${roIsoWeek(w.week_start)} <span>${roShort(w.week_start)} - ${roShort(roAdd(w.week_start, 6))} · ${w.info}</span></div>
+        ${roArchive ? (away ? `<div style="font-size:11px;color:#C62828;margin-top:4px;">${escapeHtml(away.name)} weg</div>` : '') : roToggleHtml(w.week_start, w.away_person_id)}
+      </div>`;
+    }).join('');
+    el.querySelectorAll('[data-ro-week]').forEach(r => r.onclick = () => { roSel = r.dataset.roWeek; roShowWeek(roSel); roRenderSide(); });
+    roBindToggles(el);
+  }
+
+  async function roShowWeek(week) {
+    let w = ro.weeks.find(x => x.week_start === week);
+    if (!w) {
+      try { w = (await apiOk('/roster/overview?weeks=1&from=' + week)).weeks[0]; } catch (e) { alert(e.message); return; }
+    }
+    const past = week < ro.this_week;
+    document.getElementById('ro-week-title').textContent = `Week ${roIsoWeek(week)} · ${roShort(week)} - ${roShort(roAdd(week, 6))}${past ? ' (archief)' : ''}`;
+    const away = w.away_person_id ? roPerson(w.away_person_id) : null;
+    document.getElementById('ro-away-bar').innerHTML = roToggleHtml(week, w.away_person_id) +
+      (away ? `<div style="font-size:12px;color:#C62828;margin-top:6px;">${escapeHtml(away.name)} is deze week weg; diens standaarddiensten staan bij de ander.</div>` : '');
+    roBindToggles(document.getElementById('ro-away-bar'));
+    document.getElementById('ro-week').innerHTML = RO_DAYS.map((d, i) => {
+      const date = roAdd(week, i);
+      const shifts = w.shifts.filter(s => s.date === date);
+      return `<div class="ro-day ${date === ro.today ? 'is-today' : ''}">
+        <div class="ro-day__head">${d} <span>${roShort(date)}</span></div>
+        ${shifts.map(s => {
+          const p = roPerson(s.person_id);
+          const took = s.original_person_id && s.original_person_id !== s.person_id ? ` · voor ${escapeHtml(roPerson(s.original_person_id).name)}` : '';
+          return `<div class="ro-shift" data-ro-shift="${s.id}" style="background:${escapeHtml(p.color)}">
+            <strong>${escapeHtml(p.name)}</strong> ${s.start_time}-${s.end_time}
+            <small>${roHours(roMin(s.start_time, s.end_time))}${took}${s.note ? ' · ' + escapeHtml(s.note) : ''}</small></div>`;
+        }).join('')}
+        <button class="ro-add" data-ro-add="${date}">+ dienst</button>
+      </div>`;
+    }).join('');
+    // Totaal per persoon deze week
+    const per = {};
+    w.shifts.forEach(s => { per[s.person_id] = (per[s.person_id] || 0) + roMin(s.start_time, s.end_time); });
+    // Vaste uren naast de vloer erbij (niet in een vakantieweek)
+    const extraBy = {};
+    (ro.extra || []).forEach(e => {
+      if (w.away_person_id === e.person_id) return;
+      (extraBy[e.person_id] = extraBy[e.person_id] || []).push(e);
+      if (!(e.person_id in per)) per[e.person_id] = 0;
+    });
+    document.getElementById('ro-week-totals').innerHTML = Object.keys(per).length
+      ? Object.entries(per).map(([id, m]) => {
+          const p = roPerson(+id);
+          const ex = extraBy[id] || [];
+          const exMin = ex.reduce((a, e) => a + e.hours_per_week * 60, 0);
+          return `<span><span class="ro-dot" style="background:${escapeHtml(p.color)}"></span>${escapeHtml(p.name)} <strong>${roHours(m + exMin)}</strong>`
+            + (ex.length ? ` <small style="color:var(--muted)">(vloer ${roHours(m)}${ex.map(e => ' + ' + escapeHtml(e.label.toLowerCase()) + ' ' + roHours(e.hours_per_week * 60)).join('')})</small>` : '') + '</span>';
+        }).join('')
+      : '<span style="color:var(--muted)">Nog geen diensten deze week.</span>';
+    document.querySelectorAll('[data-ro-shift]').forEach(el => el.onclick = () => roOpenShift(w.shifts.find(s => s.id === +el.dataset.roShift)));
+    document.querySelectorAll('[data-ro-add]').forEach(el => el.onclick = () => roOpenShift({ date: el.dataset.roAdd }));
+  }
+
+  function roOpenShift(s) {
+    document.getElementById('ro-shift-title').textContent = s.id ? 'Dienst aanpassen' : 'Dienst toevoegen';
+    document.getElementById('ro-shift-id').value = s.id || '';
+    document.getElementById('ro-shift-person').innerHTML = ro.people.filter(p => p.is_active || p.id === s.person_id)
+      .map(p => `<option value="${p.id}" ${p.id === s.person_id ? 'selected' : ''}>${escapeHtml(p.name)} (${RO_ROLES[p.role] || p.role})</option>`).join('');
+    document.getElementById('ro-shift-date').value = s.date;
+    document.getElementById('ro-shift-start').value = s.start_time || '';
+    document.getElementById('ro-shift-end').value = s.end_time || '';
+    document.getElementById('ro-shift-note').value = s.note || '';
+    document.getElementById('ro-shift-error').textContent = '';
+    document.getElementById('ro-shift-delete').style.display = s.id ? '' : 'none';
+    document.getElementById('ro-shift-modal').classList.add('open');
+  }
+
+  document.getElementById('ro-shift-cancel').onclick = () => document.getElementById('ro-shift-modal').classList.remove('open');
+  document.getElementById('ro-shift-save').onclick = async () => {
+    const id = document.getElementById('ro-shift-id').value;
+    const body = {
+      person_id: +document.getElementById('ro-shift-person').value,
+      date: document.getElementById('ro-shift-date').value,
+      start_time: document.getElementById('ro-shift-start').value,
+      end_time: document.getElementById('ro-shift-end').value,
+      note: document.getElementById('ro-shift-note').value,
+    };
+    try {
+      await apiOk(id ? '/roster/shifts/' + id : '/roster/shifts', { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) });
+    } catch (e) { document.getElementById('ro-shift-error').textContent = e.message; return; }
+    document.getElementById('ro-shift-modal').classList.remove('open');
+    loadRoster();
+  };
+  document.getElementById('ro-shift-delete').onclick = async () => {
+    const id = document.getElementById('ro-shift-id').value;
+    if (!id || !confirm('Deze dienst verwijderen?')) return;
+    try { await apiOk('/roster/shifts/' + id, { method: 'DELETE' }); } catch (e) { document.getElementById('ro-shift-error').textContent = e.message; return; }
+    document.getElementById('ro-shift-modal').classList.remove('open');
+    loadRoster();
+  };
+
+  document.getElementById('ro-archive-toggle').onclick = () => { roArchive = !roArchive; roRenderSide(); };
+  document.getElementById('ro-prev').onclick = () => { roSel = roAdd(roSel, -7); roShowWeek(roSel); roRenderSide(); };
+  document.getElementById('ro-next').onclick = () => { roSel = roAdd(roSel, 7); roShowWeek(roSel); roRenderSide(); };
+  document.getElementById('ro-today').onclick = () => { roSel = ro.this_week; roArchive = false; roShowWeek(roSel); roRenderSide(); };
+  document.getElementById('ro-reset').onclick = async () => {
+    if (!confirm('De standaarddiensten van deze week opnieuw vanuit het standaardrooster zetten? Aanpassingen aan standaarddiensten in deze week gaan verloren; losse, toegevoegde diensten blijven staan.')) return;
+    try { await apiOk('/roster/weeks/' + roSel + '/reset', { method: 'POST' }); } catch (e) { alert(e.message); return; }
+    loadRoster();
+  };
+
+  // ── Standaardrooster ──
+  function roRenderTemplate() {
+    const el = document.getElementById('ro-template');
+    const active = ro.people.filter(p => p.is_active);
+    el.innerHTML = RO_DAYS_LONG.map((name, i) => {
+      const wd = i + 1;
+      const rows = roTemplate.map((t, idx) => ({ t, idx })).filter(x => x.t.weekday === wd);
+      return `<div class="ro-tpl-day">
+        <div>${name} <button class="btn btn--outline btn--sm" data-ro-tpl-add="${wd}" style="padding:2px 10px;font-size:11px;">+ dienst</button></div>
+        ${rows.map(({ t, idx }) => `<div class="ro-tpl-row">
+          <select data-ro-tpl="${idx}" data-f="person_id">${active.map(p => `<option value="${p.id}" ${p.id === t.person_id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}</select>
+          <input type="time" data-ro-tpl="${idx}" data-f="start_time" value="${escapeHtml(t.start_time || '')}">
+          <span>-</span>
+          <input type="time" data-ro-tpl="${idx}" data-f="end_time" value="${escapeHtml(t.end_time || '')}">
+          <input type="text" data-ro-tpl="${idx}" data-f="note" value="${escapeHtml(t.note || '')}" placeholder="notitie" style="width:120px;">
+          <button class="ro-x" data-ro-tpl-del="${idx}" title="Weghalen">×</button>
+        </div>`).join('') || '<div style="font-size:12px;color:var(--muted);">Geen diensten</div>'}
+      </div>`;
+    }).join('');
+    el.querySelectorAll('[data-ro-tpl]').forEach(inp => inp.onchange = () => {
+      const t = roTemplate[+inp.dataset.roTpl];
+      t[inp.dataset.f] = inp.dataset.f === 'person_id' ? +inp.value : inp.value;
+    });
+    el.querySelectorAll('[data-ro-tpl-add]').forEach(b => b.onclick = () => {
+      const first = active[0];
+      if (!first) { alert('Voeg eerst iemand toe bij Mensen.'); return; }
+      roTemplate.push({ person_id: first.id, weekday: +b.dataset.roTplAdd, start_time: '', end_time: '', note: '' });
+      roRenderTemplate();
+    });
+    el.querySelectorAll('[data-ro-tpl-del]').forEach(b => b.onclick = () => { roTemplate.splice(+b.dataset.roTplDel, 1); roRenderTemplate(); });
+  }
+
+  document.getElementById('ro-tpl-save').onclick = async () => {
+    const apply = document.getElementById('ro-tpl-apply').checked;
+    const entries = roTemplate.map(t => ({ person_id: t.person_id, weekday: t.weekday, start_time: t.start_time, end_time: t.end_time, note: t.note || '' }));
+    try {
+      const r = await apiOk('/roster/template', { method: 'PUT', body: JSON.stringify({ entries, apply_from: apply ? ro.this_week : null }) });
+      alert('Standaardrooster opgeslagen.' + (apply ? ` Toegepast op ${r.weeks_updated} weken.` : ''));
+    } catch (e) { alert('Opslaan mislukt: ' + e.message); return; }
+    loadRoster();
+  };
+
+  // ── Mensen ──
+  function roRenderPeople() {
+    const el = document.getElementById('ro-people');
+    el.innerHTML = ro.people.map(p => `<div class="ro-person-row" style="${p.is_active ? '' : 'opacity:.5'}">
+      <input type="color" data-ro-p="${p.id}" data-f="color" value="${escapeHtml(p.color)}" style="width:36px;padding:0;height:30px;">
+      <input type="text" data-ro-p="${p.id}" data-f="name" value="${escapeHtml(p.name)}" style="flex:1;min-width:100px;">
+      <select data-ro-p="${p.id}" data-f="role">${Object.entries(RO_ROLES).map(([k, v]) => `<option value="${k}" ${p.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <label style="font-size:12px;display:flex;gap:4px;align-items:center;"><input type="checkbox" data-ro-p="${p.id}" data-f="is_active" ${p.is_active ? 'checked' : ''}> actief</label>
+    </div>`).join('') + '<div style="font-size:12px;color:var(--muted);margin-top:8px;">Wijzigingen worden direct opgeslagen. Iemand die niet meer werkt zet je op niet-actief; de uren blijven bewaard.</div>';
+    el.querySelectorAll('[data-ro-p]').forEach(inp => inp.onchange = async () => {
+      const p = ro.people.find(x => x.id === +inp.dataset.roP);
+      const upd = { ...p, [inp.dataset.f]: inp.type === 'checkbox' ? inp.checked : inp.value };
+      try { await apiOk('/roster/people/' + p.id, { method: 'PUT', body: JSON.stringify(upd) }); } catch (e) { alert(e.message); }
+      loadRoster();
+    });
+  }
+
+  document.getElementById('ro-person-add').onclick = async () => {
+    const name = prompt('Naam van de nieuwe persoon:');
+    if (!name || !name.trim()) return;
+    const vrijwilliger = confirm('Is ' + name.trim() + ' een vrijwilliger?\n\nOK = vrijwilliger, Annuleren = werknemer');
+    const colors = ['#2E7D32', '#1565C0', '#6A1B9A', '#00838F', '#B26A00', '#AD1457', '#4E342E'];
+    try {
+      await apiOk('/roster/people', { method: 'POST', body: JSON.stringify({ name: name.trim(), role: vrijwilliger ? 'vrijwilliger' : 'werknemer', color: colors[ro.people.length % colors.length], sort_order: ro.people.length + 1 }) });
+    } catch (e) { alert(e.message); return; }
+    loadRoster();
+  };
+
+  // ── Vaste uren naast de vloer ──
+  function roRenderExtra() {
+    const el = document.getElementById('ro-extra');
+    const active = ro.people.filter(p => p.is_active);
+    el.innerHTML = roExtra.map((e, i) => `<div class="ro-tpl-row">
+      <select data-ro-ex="${i}" data-f="person_id">${active.map(p => `<option value="${p.id}" ${p.id === e.person_id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}</select>
+      <input type="text" data-ro-ex="${i}" data-f="label" value="${escapeHtml(e.label || '')}" placeholder="bijv. Marketing" style="flex:1;min-width:110px;">
+      <input type="number" data-ro-ex="${i}" data-f="hours_per_week" value="${e.hours_per_week ?? ''}" min="0" max="80" step="0.5" style="width:70px;"> <span style="font-size:12px;color:var(--muted);">u/week</span>
+      <button class="ro-x" data-ro-ex-del="${i}" title="Weghalen">×</button>
+    </div>`).join('') + `<button class="btn btn--outline btn--sm" id="ro-extra-add" style="margin-top:4px;">+ regel</button>`;
+    el.querySelectorAll('[data-ro-ex]').forEach(inp => inp.onchange = () => {
+      const e = roExtra[+inp.dataset.roEx];
+      e[inp.dataset.f] = inp.dataset.f === 'person_id' ? +inp.value : inp.value;
+    });
+    el.querySelectorAll('[data-ro-ex-del]').forEach(b => b.onclick = () => { roExtra.splice(+b.dataset.roExDel, 1); roRenderExtra(); });
+    document.getElementById('ro-extra-add').onclick = () => {
+      if (!active[0]) return;
+      roExtra.push({ person_id: active[0].id, label: '', hours_per_week: '' });
+      roRenderExtra();
+    };
+  }
+
+  document.getElementById('ro-extra-save').onclick = async () => {
+    try {
+      await apiOk('/roster/extra', { method: 'PUT', body: JSON.stringify({ entries: roExtra.map(e => ({ person_id: e.person_id, label: e.label, hours_per_week: e.hours_per_week })) }) });
+    } catch (e) { alert('Opslaan mislukt: ' + e.message); return; }
+    loadRoster();
+  };
+
+  // ── Urenteller ──
+  async function roLoadHours() {
+    const el = document.getElementById('ro-hours');
+    const from = document.getElementById('ro-hours-from').value, to = document.getElementById('ro-hours-to').value;
+    let d;
+    try { d = await apiOk('/roster/hours' + (from && to ? `?from=${from}&to=${to}` : '')); } catch (e) { el.innerHTML = `<p style="color:#C62828">${escapeHtml(e.message)}</p>`; return; }
+    const custom = !!d.ranges.custom;
+    const fmtH = h => String(h).replace('.', ',');
+    const groups = ['eigenaar', 'werknemer', 'vrijwilliger'];
+    el.innerHTML = `<table class="ins-table" style="min-width:560px;"><thead><tr><th>Naam</th><th>Rol</th>
+      <th class="num">Deze week</th><th class="num">Deze maand</th><th class="num">Vorige maand</th><th class="num">Dit jaar</th>
+      ${custom ? `<th class="num">${roShort(d.ranges.custom[0])} - ${roShort(d.ranges.custom[1])}</th>` : ''}</tr></thead><tbody>${
+      d.people.sort((a, b) => groups.indexOf(a.role) - groups.indexOf(b.role)).map(p => `<tr style="${p.is_active ? '' : 'opacity:.5'}">
+        <td><span class="ro-dot" style="background:${escapeHtml(p.color)}"></span>${escapeHtml(p.name)}</td><td>${RO_ROLES[p.role] || p.role}</td>
+        ${['week', 'month', 'prev_month', 'year'].concat(custom ? ['custom'] : []).map(k => `<td class="num">${k === 'year' || k === 'custom' ? `<strong>${fmtH(p.hours[k])}</strong>` : fmtH(p.hours[k])}${p.other[k] > 0 ? `<div style="font-size:11px;color:var(--muted);font-weight:400;">vloer ${fmtH(p.floor[k])} · overig ${fmtH(p.other[k])}</div>` : ''}</td>`).join('')}
+        </tr>`).join('')
+    }</tbody></table><div class="ins-note">Geroosterde uren volgens het personeelsrooster (deze week en maand inclusief wat nog gepland staat). "Overig" zijn de vaste uren naast de vloer.</div>`;
+  }
+  document.getElementById('ro-hours-go').onclick = roLoadHours;
 
   // ─── Uitgelicht (specials-slider + infopagina's) ──────────────────────────
   const HL_FIELDS = ['title_nl', 'title_en', 'label_nl', 'label_en', 'teaser_nl', 'teaser_en', 'body_nl', 'body_en',

@@ -884,6 +884,57 @@ async function initializeDB() {
     }
   }
 
+  // Personeelsrooster (routes/roster.js). Het standaardrooster (roster_template)
+  // wordt per week omgezet in losse diensten (roster_shifts); daarna staat een
+  // week vast, zodat het archief en de urentelling niet achteraf veranderen.
+  await pool.query(`CREATE TABLE IF NOT EXISTS roster_people (
+    id         SERIAL  PRIMARY KEY,
+    name       TEXT    NOT NULL,
+    role       TEXT    NOT NULL DEFAULT 'werknemer',   -- eigenaar | werknemer | vrijwilliger
+    color      TEXT    NOT NULL DEFAULT '#C4704A',
+    is_active  BOOLEAN NOT NULL DEFAULT TRUE,
+    sort_order INTEGER NOT NULL DEFAULT 0
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS roster_template (
+    id         SERIAL  PRIMARY KEY,
+    person_id  INTEGER NOT NULL REFERENCES roster_people(id) ON DELETE CASCADE,
+    weekday    INTEGER NOT NULL CHECK (weekday BETWEEN 1 AND 7),   -- 1 = maandag
+    start_time TEXT    NOT NULL,
+    end_time   TEXT    NOT NULL,
+    note       TEXT
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS roster_weeks (
+    week_start     TEXT PRIMARY KEY,                -- maandag, 'YYYY-MM-DD'
+    away_person_id INTEGER REFERENCES roster_people(id) ON DELETE SET NULL,
+    generated_at   TIMESTAMPTZ DEFAULT NOW()
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS roster_shifts (
+    id                 SERIAL  PRIMARY KEY,
+    date               TEXT    NOT NULL,
+    person_id          INTEGER NOT NULL REFERENCES roster_people(id) ON DELETE CASCADE,
+    -- Voor wie de dienst in het standaardrooster stond: bij vakantie gaat
+    -- person_id naar de ander, en terug als de vakantie weer uit gaat
+    original_person_id INTEGER REFERENCES roster_people(id) ON DELETE SET NULL,
+    start_time         TEXT    NOT NULL,
+    end_time           TEXT    NOT NULL,
+    note               TEXT,
+    from_template      BOOLEAN NOT NULL DEFAULT FALSE
+  )`);
+  await pool.query('CREATE INDEX IF NOT EXISTS roster_shifts_date_idx ON roster_shifts (date)');
+  // Vaste uren naast de vloer (bijv. marketing, onderhoud, programma), per week
+  await pool.query(`CREATE TABLE IF NOT EXISTS roster_extra (
+    id             SERIAL  PRIMARY KEY,
+    person_id      INTEGER NOT NULL REFERENCES roster_people(id) ON DELETE CASCADE,
+    label          TEXT    NOT NULL,
+    hours_per_week NUMERIC(5,2) NOT NULL CHECK (hours_per_week >= 0 AND hours_per_week <= 80)
+  )`);
+  const { rows: rosterSeed } = await pool.query(
+    `INSERT INTO migration_flags (name) VALUES ('roster_people_seed_v1') ON CONFLICT (name) DO NOTHING RETURNING name`);
+  if (rosterSeed.length) {
+    await pool.query(`INSERT INTO roster_people (name, role, color, sort_order) VALUES
+      ('Tobias', 'eigenaar', '#D94D1A', 1), ('Luke', 'eigenaar', '#4A1C0C', 2)`);
+  }
+
   await seedSessionTypes();
   await seedTimeSlots();
   await seedAdmin();

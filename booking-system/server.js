@@ -161,6 +161,7 @@ app.use(express.static(path.join(__dirname, '..'), {
 app.use('/api/auth',     authRoutes);
 app.use('/api/bookings', bookingRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api/admin/roster', require('./routes/roster'));
 app.use('/api/admin',    adminRoutes);
 app.use('/api/highlights', require('./routes/highlights'));
 app.use('/api/messages', messageRoutes);
