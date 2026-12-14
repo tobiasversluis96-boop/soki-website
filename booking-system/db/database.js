@@ -921,6 +921,8 @@ async function initializeDB() {
     from_template      BOOLEAN NOT NULL DEFAULT FALSE
   )`);
   await pool.query('CREATE INDEX IF NOT EXISTS roster_shifts_date_idx ON roster_shifts (date)');
+  // Uren per week die tijdens afwezigheid toch doorlopen (bijv. marketing op vakantie)
+  await pool.query('ALTER TABLE roster_extra ADD COLUMN IF NOT EXISTS hours_when_absent NUMERIC(5,2) NOT NULL DEFAULT 0');
   // Afwezigheid (vakantie) op specifieke data: diensten gaan naar cover_person_id
   await pool.query(`CREATE TABLE IF NOT EXISTS roster_absences (
     id              SERIAL  PRIMARY KEY,

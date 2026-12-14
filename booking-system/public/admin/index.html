@@ -1354,7 +1354,7 @@
             <div class="table-card__header">
               <span class="table-card__title">Afwezigheid (vakantie)</span>
             </div>
-            <div style="padding:10px 20px 0;font-size:13px;color:var(--muted);">Wie op deze dagen afwezig is, krijgt zijn standaarddiensten niet: die gaan naar wie overneemt (standaard de andere eigenaar, maar je kunt ook een werknemer of vrijwilliger kiezen). Ook de vaste uren naast de vloer tellen op die dagen niet mee.</div>
+            <div style="padding:10px 20px 0;font-size:13px;color:var(--muted);">Wie op deze dagen afwezig is, krijgt zijn standaarddiensten niet: die gaan naar wie overneemt (standaard de andere eigenaar, maar je kunt ook een werknemer of vrijwilliger kiezen). De vaste uren naast de vloer tellen op die dagen het aantal "tijdens afwezigheid" (bijv. marketing 8 uur per week).</div>
             <div class="ro-tpl-row" style="padding:12px 20px 4px;">
               <select id="ro-abs-person"></select>
               <input type="date" id="ro-abs-from"> <span>t/m</span> <input type="date" id="ro-abs-to">
@@ -1386,7 +1386,7 @@
                 <span class="table-card__title">Vaste uren naast de vloer</span>
                 <div><button class="btn btn--primary btn--sm" id="ro-extra-save">Opslaan</button></div>
               </div>
-              <div style="padding:10px 20px 0;font-size:13px;color:var(--muted);">Bijvoorbeeld marketing, onderhoud of programma. Telt per week mee in de urenteller, behalve in een week dat diegene op vakantie is.</div>
+              <div style="padding:10px 20px 0;font-size:13px;color:var(--muted);">Bijvoorbeeld marketing, onderhoud of programma. Telt per week mee in de urenteller. Op afwezige dagen geldt het aantal "tijdens afwezigheid" (leeg = 0).</div>
               <div id="ro-extra" style="padding:10px 20px 16px;"></div>
             </div>
           </div>
@@ -1819,7 +1819,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script src="/admin/admin.js?v=20261214-5"></script>
+<script src="/admin/admin.js?v=20261214-6"></script>
 <script src="/js/pw-toggle.js"></script>
 </body>
 </html>

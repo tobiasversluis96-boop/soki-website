@@ -103,7 +103,7 @@ router.get('/overview', async (req, res) => {
     pool.query('SELECT * FROM roster_template ORDER BY weekday, start_time, id'),
     pool.query('SELECT week_start, away_person_id FROM roster_weeks WHERE week_start = ANY($1)', [weekStarts]),
     pool.query('SELECT * FROM roster_shifts WHERE date BETWEEN $1 AND $2 ORDER BY date, start_time, id', [from, last]),
-    pool.query('SELECT id, person_id, label, hours_per_week::float AS hours_per_week FROM roster_extra ORDER BY person_id, id'),
+    pool.query('SELECT id, person_id, label, hours_per_week::float AS hours_per_week, hours_when_absent::float AS hours_when_absent FROM roster_extra ORDER BY person_id, id'),
     pool.query('SELECT * FROM roster_absences ORDER BY start_date DESC, id DESC'),
   ]);
   const awayByWeek = Object.fromEntries(weeks.rows.map(w => [w.week_start, w.away_person_id]));
@@ -212,15 +212,17 @@ router.put('/extra', async (req, res) => {
   for (const e of entries) {
     const label = String(e.label || '').trim().slice(0, 60);
     const hours = Number(String(e.hours_per_week).replace(',', '.'));
-    if (!(parseInt(e.person_id, 10) > 0) || !label || !(hours >= 0 && hours <= 80))
+    const absentRaw = String(e.hours_when_absent ?? '').trim();
+    const absent = absentRaw === '' ? 0 : Number(absentRaw.replace(',', '.'));
+    if (!(parseInt(e.person_id, 10) > 0) || !label || !(hours >= 0 && hours <= 80) || !(absent >= 0 && absent <= 80))
       return res.status(400).json({ error: 'Elke regel heeft een persoon, een omschrijving en 0 tot 80 uur per week.' });
-    clean.push([parseInt(e.person_id, 10), label, hours]);
+    clean.push([parseInt(e.person_id, 10), label, hours, absent]);
   }
   const client = await getPool().connect();
   try {
     await client.query('BEGIN');
     await client.query('DELETE FROM roster_extra');
-    for (const c of clean) await client.query('INSERT INTO roster_extra (person_id, label, hours_per_week) VALUES ($1,$2,$3)', c);
+    for (const c of clean) await client.query('INSERT INTO roster_extra (person_id, label, hours_per_week, hours_when_absent) VALUES ($1,$2,$3,$4)', c);
     await client.query('COMMIT');
   } catch (e) {
     await client.query('ROLLBACK');
@@ -352,7 +354,8 @@ router.get('/hours', async (req, res) => {
   const [people, shifts, extra, weeks, start] = await Promise.all([
     pool.query('SELECT id, name, role, color, is_active FROM roster_people ORDER BY is_active DESC, sort_order, id'),
     pool.query('SELECT person_id, date, start_time, end_time FROM roster_shifts WHERE date BETWEEN $1 AND $2', [lo, hi]),
-    pool.query('SELECT person_id, SUM(hours_per_week)::float AS h, STRING_AGG(label, \', \' ORDER BY id) AS labels FROM roster_extra GROUP BY person_id'),
+    pool.query(`SELECT person_id, SUM(hours_per_week)::float AS h, SUM(hours_when_absent)::float AS h_absent,
+                       STRING_AGG(label, ', ' ORDER BY id) AS labels FROM roster_extra GROUP BY person_id`),
     pool.query('SELECT person_id, start_date, end_date FROM roster_absences WHERE end_date >= $1 AND start_date <= $2', [lo, hi]),
     pool.query('SELECT MIN(week_start) AS d FROM roster_weeks'),
   ]);
@@ -360,14 +363,14 @@ router.get('/hours', async (req, res) => {
   const rosterStart = start.rows[0].d || '9999-12-31';
   const absent = (personId, d) => weeks.rows.some(a => a.person_id === personId && d >= a.start_date && d <= a.end_date);
   const round1 = x => Math.round(x * 10) / 10;
-  // Vaste uren naast de vloer: per dag 1/7 van het weektotaal, behalve op
-  // dagen dat iemand afwezig is
-  const extraHours = (personId, perWeek, a, b) => {
-    if (!perWeek) return 0;
-    let days = 0;
+  // Vaste uren naast de vloer: per dag 1/7 van het weektotaal; op dagen dat
+  // iemand afwezig is 1/7 van het aantal "tijdens afwezigheid" (standaard 0)
+  const extraHours = (personId, perWeek, perWeekAbsent, a, b) => {
+    if (!perWeek && !perWeekAbsent) return 0;
+    let total = 0;
     for (let d = a < rosterStart ? rosterStart : a; d <= b; d = addDays(d, 1))
-      if (!absent(personId, d)) days++;
-    return perWeek * days / 7;
+      total += (absent(personId, d) ? perWeekAbsent : perWeek) / 7;
+    return total;
   };
   const out = people.rows.map(p => {
     const mine = shifts.rows.filter(s => s.person_id === p.id);
@@ -375,7 +378,7 @@ router.get('/hours', async (req, res) => {
     const floor = {}, other = {}, total = {};
     for (const [k, [a, b]] of Object.entries(ranges)) {
       floor[k] = round1(mine.filter(s => s.date >= a && s.date <= b).reduce((m, s) => m + minutes(s.start_time, s.end_time), 0) / 60);
-      other[k] = round1(extraHours(p.id, ex ? ex.h : 0, a, b));
+      other[k] = round1(extraHours(p.id, ex ? ex.h : 0, ex ? ex.h_absent : 0, a, b));
       total[k] = round1(floor[k] + other[k]);
     }
     return { ...p, hours: total, floor, other, extra_labels: ex ? ex.labels : null, extra_per_week: ex ? ex.h : 0 };

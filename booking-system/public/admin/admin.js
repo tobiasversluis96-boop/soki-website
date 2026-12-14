@@ -3461,10 +3461,11 @@
     // Vaste uren naast de vloer erbij (niet in een vakantieweek)
     const extraBy = {};
     (ro.extra || []).forEach(e => {
-      // Op afwezige dagen telt het vaste aantal uren naar rato niet mee
+      // Op afwezige dagen geldt het aantal "tijdens afwezigheid" (standaard 0)
       const present = RO_DAYS.filter((_, i) => !roAbsent(e.person_id, roAdd(week, i))).length;
-      if (!present) return;
-      (extraBy[e.person_id] = extraBy[e.person_id] || []).push({ ...e, hours_per_week: e.hours_per_week * present / 7 });
+      const h = (e.hours_per_week * present + (e.hours_when_absent || 0) * (7 - present)) / 7;
+      if (!h) return;
+      (extraBy[e.person_id] = extraBy[e.person_id] || []).push({ ...e, hours_per_week: h });
       if (!(e.person_id in per)) per[e.person_id] = 0;
     });
     document.getElementById('ro-week-totals').innerHTML = Object.keys(per).length
@@ -3656,6 +3657,7 @@
       <select data-ro-ex="${i}" data-f="person_id">${active.map(p => `<option value="${p.id}" ${p.id === e.person_id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}</select>
       <input type="text" data-ro-ex="${i}" data-f="label" value="${escapeHtml(e.label || '')}" placeholder="bijv. Marketing" style="flex:1;min-width:110px;">
       <input type="number" data-ro-ex="${i}" data-f="hours_per_week" value="${e.hours_per_week ?? ''}" min="0" max="80" step="0.5" style="width:70px;"> <span style="font-size:12px;color:var(--muted);">u/week</span>
+      <input type="number" data-ro-ex="${i}" data-f="hours_when_absent" value="${e.hours_when_absent || ''}" min="0" max="80" step="0.5" placeholder="0" style="width:60px;" title="Uren per week tijdens afwezigheid"> <span style="font-size:12px;color:var(--muted);">tijdens afwezigheid</span>
       <button class="ro-x" data-ro-ex-del="${i}" title="Weghalen">×</button>
     </div>`).join('') + `<button class="btn btn--outline btn--sm" id="ro-extra-add" style="margin-top:4px;">+ regel</button>`;
     el.querySelectorAll('[data-ro-ex]').forEach(inp => inp.onchange = () => {
@@ -3665,14 +3667,14 @@
     el.querySelectorAll('[data-ro-ex-del]').forEach(b => b.onclick = () => { roExtra.splice(+b.dataset.roExDel, 1); roRenderExtra(); });
     document.getElementById('ro-extra-add').onclick = () => {
       if (!active[0]) return;
-      roExtra.push({ person_id: active[0].id, label: '', hours_per_week: '' });
+      roExtra.push({ person_id: active[0].id, label: '', hours_per_week: '', hours_when_absent: '' });
       roRenderExtra();
     };
   }
 
   document.getElementById('ro-extra-save').onclick = async () => {
     try {
-      await apiOk('/roster/extra', { method: 'PUT', body: JSON.stringify({ entries: roExtra.map(e => ({ person_id: e.person_id, label: e.label, hours_per_week: e.hours_per_week })) }) });
+      await apiOk('/roster/extra', { method: 'PUT', body: JSON.stringify({ entries: roExtra.map(e => ({ person_id: e.person_id, label: e.label, hours_per_week: e.hours_per_week, hours_when_absent: e.hours_when_absent })) }) });
     } catch (e) { alert('Opslaan mislukt: ' + e.message); return; }
     loadRoster();
   };
