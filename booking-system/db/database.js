@@ -921,6 +921,26 @@ async function initializeDB() {
     from_template      BOOLEAN NOT NULL DEFAULT FALSE
   )`);
   await pool.query('CREATE INDEX IF NOT EXISTS roster_shifts_date_idx ON roster_shifts (date)');
+  // Afwezigheid (vakantie) op specifieke data: diensten gaan naar cover_person_id
+  await pool.query(`CREATE TABLE IF NOT EXISTS roster_absences (
+    id              SERIAL  PRIMARY KEY,
+    person_id       INTEGER NOT NULL REFERENCES roster_people(id) ON DELETE CASCADE,
+    start_date      TEXT    NOT NULL,
+    end_date        TEXT    NOT NULL,
+    cover_person_id INTEGER REFERENCES roster_people(id) ON DELETE SET NULL,
+    note            TEXT
+  )`);
+  // Vakantieweken uit de eerste versie (knop per week) omzetten naar afwezigheid
+  const { rows: absMig } = await pool.query(
+    `INSERT INTO migration_flags (name) VALUES ('roster_away_weeks_to_absences') ON CONFLICT (name) DO NOTHING RETURNING name`);
+  if (absMig.length) {
+    await pool.query(`
+      INSERT INTO roster_absences (person_id, start_date, end_date, cover_person_id)
+      SELECT w.away_person_id, w.week_start, TO_CHAR(w.week_start::date + 6, 'YYYY-MM-DD'),
+             (SELECT p.id FROM roster_people p WHERE p.role = 'eigenaar' AND p.is_active AND p.id <> w.away_person_id ORDER BY p.sort_order, p.id LIMIT 1)
+      FROM roster_weeks w WHERE w.away_person_id IS NOT NULL`);
+    await pool.query('UPDATE roster_weeks SET away_person_id = NULL');
+  }
   // Vaste uren naast de vloer (bijv. marketing, onderhoud, programma), per week
   await pool.query(`CREATE TABLE IF NOT EXISTS roster_extra (
     id             SERIAL  PRIMARY KEY,

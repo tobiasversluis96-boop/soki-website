@@ -1350,6 +1350,22 @@
             <div id="ro-hours" style="padding:0 20px 16px;overflow-x:auto;"></div>
           </div>
 
+          <div class="table-card" style="margin-top:20px;">
+            <div class="table-card__header">
+              <span class="table-card__title">Afwezigheid (vakantie)</span>
+            </div>
+            <div style="padding:10px 20px 0;font-size:13px;color:var(--muted);">Wie op deze dagen afwezig is, krijgt zijn standaarddiensten niet: die gaan naar wie overneemt (standaard de andere eigenaar, maar je kunt ook een werknemer of vrijwilliger kiezen). Ook de vaste uren naast de vloer tellen op die dagen niet mee.</div>
+            <div class="ro-tpl-row" style="padding:12px 20px 4px;">
+              <select id="ro-abs-person"></select>
+              <input type="date" id="ro-abs-from"> <span>t/m</span> <input type="date" id="ro-abs-to">
+              <span style="font-size:13px;color:var(--muted);">overname door</span>
+              <select id="ro-abs-cover"></select>
+              <input type="text" id="ro-abs-note" placeholder="notitie (optioneel)" maxlength="200" style="min-width:140px;flex:1;">
+              <button class="btn btn--primary btn--sm" id="ro-abs-add">Toevoegen</button>
+            </div>
+            <div id="ro-absences" style="padding:4px 20px 16px;"></div>
+          </div>
+
           <div class="ro-two">
             <div class="table-card">
               <div class="table-card__header">
@@ -1803,7 +1819,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script src="/admin/admin.js?v=20261214-4"></script>
+<script src="/admin/admin.js?v=20261214-5"></script>
 <script src="/js/pw-toggle.js"></script>
 </body>
 </html>

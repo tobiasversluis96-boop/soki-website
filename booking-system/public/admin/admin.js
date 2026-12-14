@@ -3377,26 +3377,23 @@
     await roShowWeek(roSel);
     roRenderTemplate();
     roRenderPeople();
+    roRenderAbsences();
     roRenderExtra();
     roLoadHours();
   }
 
-  function roToggleHtml(week, awayId) {
-    return `<div class="ro-toggle">
-      <button data-ro-away="${week}" data-person="" class="${!awayId ? 'is-on' : ''}">Normaal</button>
-      ${roOwners().map(o => `<button data-ro-away="${week}" data-person="${o.id}" class="ro-away ${awayId === o.id ? 'is-on' : ''}">${escapeHtml(o.name)} weg</button>`).join('')}
-    </div>`;
-  }
-
-  function roBindToggles(scope) {
-    scope.querySelectorAll('[data-ro-away]').forEach(b => b.onclick = async e => {
-      e.stopPropagation();
-      try {
-        await apiOk('/roster/weeks/' + b.dataset.roAway + '/away', { method: 'PUT', body: JSON.stringify({ person_id: b.dataset.person ? +b.dataset.person : null }) });
-      } catch (err) { alert('Wijzigen mislukt: ' + err.message); return; }
-      roSel = b.dataset.roAway;
-      loadRoster();
-    });
+  // Afwezigheid die (deels) in een week valt
+  const roAbsIn = (from, to) => (ro.absences || []).filter(a => a.end_date >= from && a.start_date <= to);
+  const roAbsent = (personId, d) => (ro.absences || []).some(a => a.person_id === personId && d >= a.start_date && d <= a.end_date);
+  function roAbsenceHtml(week, small) {
+    const list = roAbsIn(week, roAdd(week, 6));
+    if (!list.length) return '';
+    return list.map(a => {
+      const p = roPerson(a.person_id), c = a.cover_person_id ? roPerson(a.cover_person_id) : null;
+      return small
+        ? `<div style="font-size:11px;color:#C62828;margin-top:4px;">${escapeHtml(p.name)} afwezig ${roShort(a.start_date)}${a.end_date !== a.start_date ? ' - ' + roShort(a.end_date) : ''}</div>`
+        : `<div style="font-size:12px;color:#C62828;margin-bottom:4px;">✈ ${escapeHtml(p.name)} afwezig ${roShort(a.start_date)}${a.end_date !== a.start_date ? ' t/m ' + roShort(a.end_date) : ''}${c ? ` · ${escapeHtml(c.name)} neemt over` : ''}${a.note ? ' · ' + escapeHtml(a.note) : ''}</div>`;
+    }).join('');
   }
 
   async function roRenderSide() {
@@ -3414,14 +3411,12 @@
         info: roHours(w.shifts.reduce((m, s) => m + roMin(s.start_time, s.end_time), 0)) }));
     }
     el.innerHTML = rows.map(w => {
-      const away = w.away_person_id ? roPerson(w.away_person_id) : null;
       return `<div class="ro-wk ${w.week_start === roSel ? 'is-sel' : ''}" data-ro-week="${w.week_start}">
         <div class="ro-wk__title">Week ${roIsoWeek(w.week_start)} <span>${roShort(w.week_start)} - ${roShort(roAdd(w.week_start, 6))} · ${w.info}</span></div>
-        ${roArchive ? (away ? `<div style="font-size:11px;color:#C62828;margin-top:4px;">${escapeHtml(away.name)} weg</div>` : '') : roToggleHtml(w.week_start, w.away_person_id)}
+        ${roAbsenceHtml(w.week_start, true)}
       </div>`;
     }).join('');
     el.querySelectorAll('[data-ro-week]').forEach(r => r.onclick = () => { roSel = r.dataset.roWeek; roShowWeek(roSel); roRenderSide(); });
-    roBindToggles(el);
   }
 
   async function roShowWeek(week) {
@@ -3431,7 +3426,6 @@
     }
     const past = week < ro.this_week;
     document.getElementById('ro-week-title').textContent = `Week ${roIsoWeek(week)} · ${roShort(week)} - ${roShort(roAdd(week, 6))}${past ? ' (archief)' : ''}`;
-    const away = w.away_person_id ? roPerson(w.away_person_id) : null;
     // Week uit het verleden die nooit is aangemaakt: met één klik vastleggen
     // vanuit het standaardrooster, zodat hij in het archief en de urenteller komt
     if (past && !w.exists) {
@@ -3444,9 +3438,7 @@
         loadRoster();
       };
     } else {
-      document.getElementById('ro-away-bar').innerHTML = roToggleHtml(week, w.away_person_id) +
-        (away ? `<div style="font-size:12px;color:#C62828;margin-top:6px;">${escapeHtml(away.name)} is deze week weg; diens standaarddiensten staan bij de ander.</div>` : '');
-      roBindToggles(document.getElementById('ro-away-bar'));
+      document.getElementById('ro-away-bar').innerHTML = roAbsenceHtml(week, false);
     }
     document.getElementById('ro-week').innerHTML = RO_DAYS.map((d, i) => {
       const date = roAdd(week, i);
@@ -3469,8 +3461,10 @@
     // Vaste uren naast de vloer erbij (niet in een vakantieweek)
     const extraBy = {};
     (ro.extra || []).forEach(e => {
-      if (w.away_person_id === e.person_id) return;
-      (extraBy[e.person_id] = extraBy[e.person_id] || []).push(e);
+      // Op afwezige dagen telt het vaste aantal uren naar rato niet mee
+      const present = RO_DAYS.filter((_, i) => !roAbsent(e.person_id, roAdd(week, i))).length;
+      if (!present) return;
+      (extraBy[e.person_id] = extraBy[e.person_id] || []).push({ ...e, hours_per_week: e.hours_per_week * present / 7 });
       if (!(e.person_id in per)) per[e.person_id] = 0;
     });
     document.getElementById('ro-week-totals').innerHTML = Object.keys(per).length
@@ -3601,6 +3595,56 @@
     try {
       await apiOk('/roster/people', { method: 'POST', body: JSON.stringify({ name: name.trim(), role: vrijwilliger ? 'vrijwilliger' : 'werknemer', color: colors[ro.people.length % colors.length], sort_order: ro.people.length + 1 }) });
     } catch (e) { alert(e.message); return; }
+    loadRoster();
+  };
+
+  // ── Afwezigheid ──
+  function roRenderAbsences() {
+    const active = ro.people.filter(p => p.is_active);
+    const opts = (sel, withDefault) => (withDefault ? '<option value="">Andere eigenaar (standaard)</option>' : '') +
+      active.map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${escapeHtml(p.name)} (${RO_ROLES[p.role] || p.role})</option>`).join('');
+    // Keuzelijsten verversen (nieuwe mensen), huidige keuze bewaren
+    const personSel = document.getElementById('ro-abs-person'), coverSel = document.getElementById('ro-abs-cover');
+    const keepP = +personSel.value || null, keepC = +coverSel.value || null;
+    personSel.innerHTML = opts(keepP, false);
+    coverSel.innerHTML = opts(keepC, true);
+    const el = document.getElementById('ro-absences');
+    const list = ro.absences || [];
+    if (!list.length) { el.innerHTML = '<div style="font-size:13px;color:var(--muted);">Nog geen afwezigheid ingepland.</div>'; return; }
+    el.innerHTML = `<table class="ins-table"><thead><tr><th>Wie</th><th>Van</th><th>T/m</th><th>Neemt over</th><th>Notitie</th><th></th></tr></thead><tbody>${
+      list.map(a => `<tr style="${a.end_date < ro.today ? 'opacity:.55' : ''}">
+        <td><span class="ro-dot" style="background:${escapeHtml(roPerson(a.person_id).color)}"></span>${escapeHtml(roPerson(a.person_id).name)}</td>
+        <td>${formatDate(a.start_date)}</td><td>${formatDate(a.end_date)}</td>
+        <td><select data-ro-abs-cover="${a.id}" style="padding:4px 6px;border:1px solid var(--border);border-radius:6px;font:inherit;font-size:13px;">${active.map(p => `<option value="${p.id}" ${p.id === a.cover_person_id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}</select></td>
+        <td>${escapeHtml(a.note || '')}</td>
+        <td class="num"><button class="ro-x" data-ro-abs-del="${a.id}" title="Verwijderen">×</button></td></tr>`).join('')
+    }</tbody></table>`;
+    el.querySelectorAll('[data-ro-abs-cover]').forEach(sel => sel.onchange = async () => {
+      const a = list.find(x => x.id === +sel.dataset.roAbsCover);
+      try { await apiOk('/roster/absences/' + a.id, { method: 'PUT', body: JSON.stringify({ ...a, cover_person_id: +sel.value }) }); } catch (e) { alert(e.message); }
+      loadRoster();
+    });
+    el.querySelectorAll('[data-ro-abs-del]').forEach(b => b.onclick = async () => {
+      if (!confirm('Deze afwezigheid verwijderen? De diensten gaan terug naar de oorspronkelijke persoon.')) return;
+      try { await apiOk('/roster/absences/' + b.dataset.roAbsDel, { method: 'DELETE' }); } catch (e) { alert(e.message); }
+      loadRoster();
+    });
+  }
+
+  document.getElementById('ro-abs-from').addEventListener('change', e => {
+    const to = document.getElementById('ro-abs-to');
+    if (!to.value || to.value < e.target.value) to.value = e.target.value;
+  });
+  document.getElementById('ro-abs-add').onclick = async () => {
+    const body = {
+      person_id: +document.getElementById('ro-abs-person').value,
+      start_date: document.getElementById('ro-abs-from').value,
+      end_date: document.getElementById('ro-abs-to').value,
+      cover_person_id: document.getElementById('ro-abs-cover').value,
+      note: document.getElementById('ro-abs-note').value,
+    };
+    try { await apiOk('/roster/absences', { method: 'POST', body: JSON.stringify(body) }); } catch (e) { alert(e.message); return; }
+    ['ro-abs-from', 'ro-abs-to', 'ro-abs-note'].forEach(id => { document.getElementById(id).value = ''; });
     loadRoster();
   };
 

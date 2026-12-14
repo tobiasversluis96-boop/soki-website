@@ -6,8 +6,10 @@
  * - roster_weeks/roster_shifts: per week vastgelegde diensten. Een week wordt
  *   bij het eerste bekijken uit het standaardrooster opgebouwd en staat daarna
  *   vast, zodat het archief en de urentelling niet achteraf veranderen.
- * - Vakantie: per week één eigenaar "weg"; diens standaarddiensten gaan naar de
- *   andere eigenaar (en terug als de vakantie weer uit gaat).
+ * - Afwezigheid (roster_absences): iemand is van datum tot datum weg; diens
+ *   standaarddiensten op die dagen gaan naar wie overneemt, en terug als de
+ *   afwezigheid wordt aangepast of verwijderd. Handmatig aangepaste diensten
+ *   (original_person_id leeg) blijven altijd zoals ze zijn.
  */
 const express = require('express');
 const { getPool, queries } = require('../db/database');
@@ -36,25 +38,34 @@ function minutes(start, end) {
   return m;
 }
 
-// Andere eigenaar die de diensten overneemt als `awayId` weg is
-async function coverFor(db, awayId) {
-  if (!awayId) return null;
+// Andere eigenaar: standaard wie overneemt bij afwezigheid
+async function otherOwner(db, personId) {
   const { rows } = await db.query(
-    `SELECT id FROM roster_people WHERE role = 'eigenaar' AND is_active AND id <> $1 ORDER BY sort_order, id LIMIT 1`, [awayId]);
+    `SELECT id FROM roster_people WHERE role = 'eigenaar' AND is_active AND id <> $1 ORDER BY sort_order, id LIMIT 1`, [personId]);
   return rows[0] ? rows[0].id : null;
+}
+
+// Afwezigheid toepassen op de diensten tussen twee data: wie afwezig is krijgt
+// zijn standaarddiensten niet, wie overneemt wel. Zonder afwezigheid terug
+// naar de oorspronkelijke persoon.
+async function applyAbsences(db, from, to) {
+  await db.query(`
+    UPDATE roster_shifts s SET person_id = COALESCE((
+        SELECT a.cover_person_id FROM roster_absences a
+        WHERE a.person_id = s.original_person_id AND s.date BETWEEN a.start_date AND a.end_date
+          AND a.cover_person_id IS NOT NULL
+        ORDER BY a.id DESC LIMIT 1), s.original_person_id)
+    WHERE s.original_person_id IS NOT NULL AND s.date BETWEEN $1 AND $2`, [from, to]);
 }
 
 // Standaarddiensten van een week (opnieuw) aanmaken. Losse, handmatig
 // toegevoegde diensten blijven staan.
-async function fillFromTemplate(db, weekStart, awayId) {
-  const cover = await coverFor(db, awayId);
+async function fillFromTemplate(db, weekStart) {
   await db.query(`
     INSERT INTO roster_shifts (date, person_id, original_person_id, start_time, end_time, note, from_template)
-    SELECT TO_CHAR($1::date + (t.weekday - 1), 'YYYY-MM-DD'),
-           CASE WHEN t.person_id = $2 AND $3::int IS NOT NULL THEN $3::int ELSE t.person_id END,
-           t.person_id, t.start_time, t.end_time, t.note, TRUE
-    FROM roster_template t JOIN roster_people p ON p.id = t.person_id AND p.is_active`,
-    [weekStart, awayId || null, cover]);
+    SELECT TO_CHAR($1::date + (t.weekday - 1), 'YYYY-MM-DD'), t.person_id, t.person_id, t.start_time, t.end_time, t.note, TRUE
+    FROM roster_template t JOIN roster_people p ON p.id = t.person_id AND p.is_active`, [weekStart]);
+  await applyAbsences(db, weekStart, addDays(weekStart, 6));
 }
 
 // Week aanmaken als hij nog niet bestaat (alleen huidige en toekomstige weken)
@@ -65,7 +76,7 @@ async function ensureWeek(weekStart) {
     await client.query('BEGIN');
     const { rows } = await client.query(
       'INSERT INTO roster_weeks (week_start) VALUES ($1) ON CONFLICT (week_start) DO NOTHING RETURNING week_start', [weekStart]);
-    if (rows.length) await fillFromTemplate(client, weekStart, null);
+    if (rows.length) await fillFromTemplate(client, weekStart);
     await client.query('COMMIT');
   } catch (e) {
     await client.query('ROLLBACK');
@@ -87,12 +98,13 @@ router.get('/overview', async (req, res) => {
 
   const pool = getPool();
   const last = addDays(weekStarts[weekStarts.length - 1], 6);
-  const [people, template, weeks, shifts, extra] = await Promise.all([
+  const [people, template, weeks, shifts, extra, absences] = await Promise.all([
     pool.query('SELECT * FROM roster_people ORDER BY is_active DESC, sort_order, id'),
     pool.query('SELECT * FROM roster_template ORDER BY weekday, start_time, id'),
     pool.query('SELECT week_start, away_person_id FROM roster_weeks WHERE week_start = ANY($1)', [weekStarts]),
     pool.query('SELECT * FROM roster_shifts WHERE date BETWEEN $1 AND $2 ORDER BY date, start_time, id', [from, last]),
     pool.query('SELECT id, person_id, label, hours_per_week::float AS hours_per_week FROM roster_extra ORDER BY person_id, id'),
+    pool.query('SELECT * FROM roster_absences ORDER BY start_date DESC, id DESC'),
   ]);
   const awayByWeek = Object.fromEntries(weeks.rows.map(w => [w.week_start, w.away_person_id]));
   res.json({
@@ -100,6 +112,7 @@ router.get('/overview', async (req, res) => {
     people: people.rows,
     template: template.rows,
     extra: extra.rows,
+    absences: absences.rows,
     weeks: weekStarts.map(w => ({
       week_start: w,
       exists: w in awayByWeek,
@@ -172,10 +185,10 @@ router.put('/template', async (req, res) => {
     }
     let weeks = 0;
     if (applyFrom) {
-      const { rows } = await client.query('SELECT week_start, away_person_id FROM roster_weeks WHERE week_start >= $1', [applyFrom]);
+      const { rows } = await client.query('SELECT week_start FROM roster_weeks WHERE week_start >= $1', [applyFrom]);
       for (const w of rows) {
         await client.query(`DELETE FROM roster_shifts WHERE from_template AND date BETWEEN $1 AND $2`, [w.week_start, addDays(w.week_start, 6)]);
-        await fillFromTemplate(client, w.week_start, w.away_person_id);
+        await fillFromTemplate(client, w.week_start);
         weeks++;
       }
     }
@@ -218,27 +231,54 @@ router.put('/extra', async (req, res) => {
   res.json({ ok: true });
 });
 
-// ── Vakantie per week ──
-// PUT /weeks/:week/away { person_id | null }
-router.put('/weeks/:week/away', async (req, res) => {
-  if (!validDate(req.params.week)) return res.status(400).json({ error: 'Ongeldige week.' });
-  const week = mondayOf(req.params.week);
-  const awayId = req.body && req.body.person_id ? parseInt(req.body.person_id, 10) : null;
+// ── Afwezigheid (vakantie) op specifieke data ──
+async function parseAbsence(b) {
+  const person = parseInt(b.person_id, 10);
+  if (!(person > 0)) return { error: 'Kies wie er afwezig is.' };
+  if (!validDate(b.start_date) || !validDate(b.end_date)) return { error: 'Vul een begin- en einddatum in.' };
+  if (b.end_date < b.start_date) return { error: 'De einddatum ligt voor de begindatum.' };
+  let cover = b.cover_person_id === '' || b.cover_person_id === null || b.cover_person_id === undefined
+    ? await otherOwner(getPool(), person) : parseInt(b.cover_person_id, 10);
+  if (cover === person) return { error: 'Iemand kan niet zijn eigen diensten overnemen.' };
+  return { a: { person_id: person, start_date: b.start_date, end_date: b.end_date, cover_person_id: cover || null,
+    note: b.note ? String(b.note).slice(0, 200) : null } };
+}
+
+// Weken in een periode aanmaken (huidige en toekomstige) en de afwezigheid toepassen
+async function refreshRange(from, to) {
+  const thisWeek = mondayOf(nlToday());
+  for (let w = mondayOf(from); w <= to; w = addDays(w, 7)) if (w >= thisWeek) await ensureWeek(w);
+  await applyAbsences(getPool(), from, to);
+}
+
+router.post('/absences', async (req, res) => {
+  const { a, error } = await parseAbsence(req.body || {});
+  if (error) return res.status(400).json({ error });
+  const { rows } = await getPool().query(
+    'INSERT INTO roster_absences (person_id, start_date, end_date, cover_person_id, note) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+    [a.person_id, a.start_date, a.end_date, a.cover_person_id, a.note]);
+  await refreshRange(a.start_date, a.end_date);
+  res.status(201).json({ ok: true, id: rows[0].id });
+});
+
+router.put('/absences/:id', async (req, res) => {
+  const { a, error } = await parseAbsence(req.body || {});
+  if (error) return res.status(400).json({ error });
   const pool = getPool();
-  if (awayId) {
-    const { rows } = await pool.query(`SELECT 1 FROM roster_people WHERE id = $1 AND role = 'eigenaar'`, [awayId]);
-    if (!rows.length) return res.status(400).json({ error: 'Alleen een eigenaar kan op vakantie worden gezet.' });
-  }
-  await ensureWeek(week);
-  const cover = await coverFor(pool, awayId);
-  await pool.query('UPDATE roster_weeks SET away_person_id = $2 WHERE week_start = $1', [week, awayId]);
-  // Diensten van wie weg is naar de ander; bij "normaal" alles terug
-  await pool.query(`
-    UPDATE roster_shifts SET person_id = CASE
-        WHEN $3::int IS NOT NULL AND original_person_id = $3::int AND $4::int IS NOT NULL THEN $4::int
-        ELSE original_person_id END
-    WHERE date BETWEEN $1 AND $2 AND original_person_id IS NOT NULL`,
-    [week, addDays(week, 6), awayId, cover]);
+  const { rows: old } = await pool.query('SELECT start_date, end_date FROM roster_absences WHERE id = $1', [parseInt(req.params.id, 10)]);
+  if (!old.length) return res.status(404).json({ error: 'Niet gevonden.' });
+  await pool.query('UPDATE roster_absences SET person_id=$2, start_date=$3, end_date=$4, cover_person_id=$5, note=$6 WHERE id=$1',
+    [parseInt(req.params.id, 10), a.person_id, a.start_date, a.end_date, a.cover_person_id, a.note]);
+  // Oude en nieuwe periode allebei bijwerken
+  await refreshRange(old[0].start_date < a.start_date ? old[0].start_date : a.start_date, old[0].end_date > a.end_date ? old[0].end_date : a.end_date);
+  res.json({ ok: true });
+});
+
+router.delete('/absences/:id', async (req, res) => {
+  const pool = getPool();
+  const { rows } = await pool.query('DELETE FROM roster_absences WHERE id = $1 RETURNING start_date, end_date', [parseInt(req.params.id, 10)]);
+  if (!rows.length) return res.status(404).json({ error: 'Niet gevonden.' });
+  await applyAbsences(pool, rows[0].start_date, rows[0].end_date);
   res.json({ ok: true });
 });
 
@@ -248,9 +288,8 @@ router.post('/weeks/:week/reset', async (req, res) => {
   const week = mondayOf(req.params.week);
   await ensureWeek(week);
   const pool = getPool();
-  const { rows } = await pool.query('SELECT away_person_id FROM roster_weeks WHERE week_start = $1', [week]);
   await pool.query('DELETE FROM roster_shifts WHERE from_template AND date BETWEEN $1 AND $2', [week, addDays(week, 6)]);
-  await fillFromTemplate(pool, week, rows[0] ? rows[0].away_person_id : null);
+  await fillFromTemplate(pool, week);
   res.json({ ok: true });
 });
 
@@ -314,22 +353,20 @@ router.get('/hours', async (req, res) => {
     pool.query('SELECT id, name, role, color, is_active FROM roster_people ORDER BY is_active DESC, sort_order, id'),
     pool.query('SELECT person_id, date, start_time, end_time FROM roster_shifts WHERE date BETWEEN $1 AND $2', [lo, hi]),
     pool.query('SELECT person_id, SUM(hours_per_week)::float AS h, STRING_AGG(label, \', \' ORDER BY id) AS labels FROM roster_extra GROUP BY person_id'),
-    pool.query('SELECT week_start, away_person_id FROM roster_weeks WHERE away_person_id IS NOT NULL AND week_start BETWEEN $1 AND $2',
-      [mondayOf(lo), hi]),
+    pool.query('SELECT person_id, start_date, end_date FROM roster_absences WHERE end_date >= $1 AND start_date <= $2', [lo, hi]),
     pool.query('SELECT MIN(week_start) AS d FROM roster_weeks'),
   ]);
   // Vaste uren tellen pas vanaf de eerste roosterweek (niet met terugwerkende kracht)
   const rosterStart = start.rows[0].d || '9999-12-31';
-  const awayWeeks = {};
-  weeks.rows.forEach(w => { (awayWeeks[w.away_person_id] = awayWeeks[w.away_person_id] || new Set()).add(w.week_start); });
+  const absent = (personId, d) => weeks.rows.some(a => a.person_id === personId && d >= a.start_date && d <= a.end_date);
   const round1 = x => Math.round(x * 10) / 10;
-  // Vaste uren naast de vloer: per dag 1/7 van het weektotaal, behalve in
-  // weken dat iemand op vakantie is
+  // Vaste uren naast de vloer: per dag 1/7 van het weektotaal, behalve op
+  // dagen dat iemand afwezig is
   const extraHours = (personId, perWeek, a, b) => {
     if (!perWeek) return 0;
     let days = 0;
     for (let d = a < rosterStart ? rosterStart : a; d <= b; d = addDays(d, 1))
-      if (!(awayWeeks[personId] && awayWeeks[personId].has(mondayOf(d)))) days++;
+      if (!absent(personId, d)) days++;
     return perWeek * days / 7;
   };
   const out = people.rows.map(p => {
