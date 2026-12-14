@@ -3432,9 +3432,22 @@
     const past = week < ro.this_week;
     document.getElementById('ro-week-title').textContent = `Week ${roIsoWeek(week)} · ${roShort(week)} - ${roShort(roAdd(week, 6))}${past ? ' (archief)' : ''}`;
     const away = w.away_person_id ? roPerson(w.away_person_id) : null;
-    document.getElementById('ro-away-bar').innerHTML = roToggleHtml(week, w.away_person_id) +
-      (away ? `<div style="font-size:12px;color:#C62828;margin-top:6px;">${escapeHtml(away.name)} is deze week weg; diens standaarddiensten staan bij de ander.</div>` : '');
-    roBindToggles(document.getElementById('ro-away-bar'));
+    // Week uit het verleden die nooit is aangemaakt: met één klik vastleggen
+    // vanuit het standaardrooster, zodat hij in het archief en de urenteller komt
+    if (past && !w.exists) {
+      document.getElementById('ro-away-bar').innerHTML = `<div style="background:#FFF4E3;border:1px solid #F2C299;border-radius:10px;padding:10px 14px;font-size:13px;color:var(--brown);display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+        Deze week staat nog niet in het archief.
+        <button class="btn btn--primary btn--sm" id="ro-create-past">Vastleggen vanuit standaardrooster</button></div>`;
+      document.getElementById('ro-create-past').onclick = async () => {
+        try { await apiOk('/roster/weeks/' + week + '/reset', { method: 'POST' }); } catch (e) { alert(e.message); return; }
+        roSel = week;
+        loadRoster();
+      };
+    } else {
+      document.getElementById('ro-away-bar').innerHTML = roToggleHtml(week, w.away_person_id) +
+        (away ? `<div style="font-size:12px;color:#C62828;margin-top:6px;">${escapeHtml(away.name)} is deze week weg; diens standaarddiensten staan bij de ander.</div>` : '');
+      roBindToggles(document.getElementById('ro-away-bar'));
+    }
     document.getElementById('ro-week').innerHTML = RO_DAYS.map((d, i) => {
       const date = roAdd(week, i);
       const shifts = w.shifts.filter(s => s.date === date);
