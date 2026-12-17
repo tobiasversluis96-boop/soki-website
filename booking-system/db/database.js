@@ -404,6 +404,9 @@ async function initializeDB() {
   await pool.query('ALTER TABLE time_slots ADD COLUMN IF NOT EXISTS artist TEXT');
   // Speciale editie (bijv. "Singles edition"): vrij label, zichtbaar op de site
   await pool.query('ALTER TABLE time_slots ADD COLUMN IF NOT EXISTS edition TEXT');
+  // Boeken dicht voor publiek: slot blijft zichtbaar, maar online boeken en de
+  // wachtlijst zijn uit. Admin (walk-in, handmatig) kan nog wel boeken.
+  await pool.query('ALTER TABLE time_slots ADD COLUMN IF NOT EXISTS booking_closed BOOLEAN NOT NULL DEFAULT FALSE');
   // Custom sessietypes (bijv. massages), zelf aan te maken in het admin panel:
   // geen saunabezoek (telt niet als bezoek), buiten membership/strippenkaart.
   // Optioneel een externe link: dan boekt de gast via die website en niet bij SOKI.
@@ -1068,7 +1071,7 @@ const queries = {
     const to   = `${year}-${String(month).padStart(2, '0')}-31`;
     const { rows } = await pool.query(`
       SELECT ts.id, ts.session_type_id, ts.date, ts.start_time, ts.end_time,
-             ts.max_capacity, ts.is_cancelled, ts.is_private, ts.artist, ts.edition,
+             ts.max_capacity, ts.is_cancelled, ts.is_private, ts.artist, ts.edition, ts.booking_closed,
              st.name         AS session_name,
              st.color        AS type_color,
              st.is_custom,
@@ -1306,6 +1309,7 @@ const queries = {
         ts.start_time,
         ts.end_time,
         ts.edition,
+        ts.booking_closed,
         st.name       AS session_name,
         st.color,
         al.variant    AS aufguss_variant,
@@ -2007,6 +2011,11 @@ const queries = {
         session_type_id = COALESCE($10, session_type_id), edition = $11
       WHERE id = $9
     `, [data.date, data.start_time, data.end_time, data.max_capacity || null, data.notes || null, price, !!data.is_private, data.artist || null, id, data.session_type_id || null, data.edition || null]);
+  },
+
+  setSlotBookingClosed: async (id, closed) => {
+    const { rows } = await pool.query('UPDATE time_slots SET booking_closed = $2 WHERE id = $1 RETURNING id, booking_closed', [id, !!closed]);
+    return rows[0] || null;
   },
 
   cancelSlot: async (id) => {

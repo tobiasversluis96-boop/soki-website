@@ -567,6 +567,17 @@ router.put('/slots/:id', requireAdmin, async (req, res) => {
   res.json({ ok: true });
 });
 
+// PATCH /api/admin/slots/:id/booking-closed - online boeken (en wachtlijst)
+// voor publiek dicht- of openzetten. Bestaande boekingen blijven staan.
+router.patch('/slots/:id/booking-closed', requireAdmin, async (req, res) => {
+  if (typeof req.body.closed !== 'boolean')
+    return res.status(400).json({ error: 'closed (true/false) is verplicht' });
+  const row = await queries.setSlotBookingClosed(req.params.id, req.body.closed);
+  if (!row) return res.status(404).json({ error: 'Slot not found' });
+  queries.auditLog({ ...actorOf(req), action: row.booking_closed ? 'slot_booking_closed' : 'slot_booking_opened', target: `slot:${row.id}`, ip: req.ip });
+  res.json(row);
+});
+
 router.delete('/slots/:id', requireAdmin, async (req, res) => {
   const slotId = req.params.id;
   await queries.cancelSlot(slotId);

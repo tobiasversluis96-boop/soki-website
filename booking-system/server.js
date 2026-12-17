@@ -210,9 +210,10 @@ app.get('/api/slots', async (req, res) => {
       ...pub,
       is_special: special.isSpecial(s),
       capacity:   s.max_capacity || s.type_capacity,
-      spots_left: spotsLeft,
-      is_full:    spotsLeft <= 0,
-      community_available:   communityAvailable,
+      spots_left: s.booking_closed ? 0 : spotsLeft,
+      is_full:    spotsLeft <= 0 || !!s.booking_closed,
+      booking_closed: !!s.booking_closed,
+      community_available:   communityAvailable && !s.booking_closed,
       community_price_cents: communityAvailable ? cr.communityPriceCents(s) : undefined,
     };
   });
@@ -229,11 +230,11 @@ app.get('/api/upcoming-slots', async (req, res) => {
 
   const havingClause = includeFull
     ? ''
-    : `HAVING (COALESCE(ts.max_capacity, st.max_capacity)) - COALESCE(SUM(CASE WHEN b.status != 'cancelled' AND (b.hold_until IS NULL OR b.hold_until > NOW()) THEN b.group_size ELSE 0 END), 0) > 0`;
+    : `HAVING ts.booking_closed = FALSE AND (COALESCE(ts.max_capacity, st.max_capacity)) - COALESCE(SUM(CASE WHEN b.status != 'cancelled' AND (b.hold_until IS NULL OR b.hold_until > NOW()) THEN b.group_size ELSE 0 END), 0) > 0`;
 
   const { rows: slots } = await getPool().query(`
     SELECT ts.id, ts.session_type_id, ts.date, ts.start_time, ts.end_time,
-           ts.max_capacity, ts.is_cancelled, ts.is_private, ts.artist, ts.edition,
+           ts.max_capacity, ts.is_cancelled, ts.is_private, ts.artist, ts.edition, ts.booking_closed,
            st.name         AS session_name,
            COALESCE(ts.price_cents, st.price_cents)  AS price_cents,
            st.color        AS color,
@@ -263,7 +264,7 @@ app.get('/api/upcoming-slots', async (req, res) => {
     duration_min: special.isSpecial(s) ? (special.slotMinutes(s.start_time, s.end_time) || s.duration_min) : s.duration_min,
     is_special:   special.isSpecial(s),
     capacity:     s.max_capacity || s.type_capacity,
-    spots_left:   (s.max_capacity || s.type_capacity) - s.booked,
+    spots_left:   s.booking_closed ? 0 : (s.max_capacity || s.type_capacity) - s.booked,
   })));
 });
 
@@ -298,9 +299,10 @@ app.get('/api/slots/:id', async (req, res) => {
     is_private:      slot.is_private,
     is_cancelled:    slot.is_cancelled,
     capacity,
-    spots_left: spotsLeft,
-    is_full:    spotsLeft <= 0,
-    community_available:   communityAvailable,
+    spots_left: slot.booking_closed ? 0 : spotsLeft,
+    is_full:    spotsLeft <= 0 || !!slot.booking_closed,
+    booking_closed: !!slot.booking_closed,
+    community_available:   communityAvailable && !slot.booking_closed,
     community_price_cents: communityAvailable ? cr.communityPriceCents(slot) : undefined,
   });
 });

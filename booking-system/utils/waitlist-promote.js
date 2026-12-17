@@ -17,6 +17,9 @@ async function promoteWaitlist(slotInfo) {
   // toegewezen (bijv. bij een refund achteraf van een bezochte sessie)
   if (slotInfo.date && slotInfo.start_time && !(nlTime.hoursUntil(slotInfo.date, slotInfo.start_time) > 0)) return null;
   try {
+    // Boeken dicht voor publiek: niemand van de wachtlijst erin zetten of mailen
+    const slot = await queries.getSlotById(slotId);
+    if (slot && slot.booking_closed) return null;
     const paidWaiter = await queries.getFirstPaidWaitlistUser(slotId);
     if (paidWaiter) {
       // Boeking aanmaken en daarna de wachtlijst-entry atomair claimen; bij een

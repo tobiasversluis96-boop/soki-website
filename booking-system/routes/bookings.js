@@ -68,6 +68,8 @@ router.post('/', requireAuth, async (req, res) => {
   const slot = await queries.getSlotById(slot_id);
   if (!slot)             return res.status(404).json({ error: 'Slot not found' });
   if (slot.is_cancelled) return res.status(400).json({ error: 'This slot has been cancelled' });
+  if (slot.booking_closed)
+    return res.status(400).json({ error: 'Online boeken is gesloten voor deze sessie. / Online booking is closed for this session.', code: 'BOOKING_CLOSED' });
   // Custom type met externe link: boeken gaat via die website, niet bij SOKI
   if (slot.external_url)
     return res.status(400).json({ error: 'Deze sessie boek je via de website van de aanbieder. / Book this session via the provider\'s website.', code: 'EXTERNAL', url: slot.external_url });
