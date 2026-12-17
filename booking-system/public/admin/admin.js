@@ -1187,7 +1187,7 @@
         <td style="display:flex;gap:6px;flex-wrap:wrap">
           ${isAdminUser ? `<button class="btn btn--outline btn--sm" onclick="editSlot(${s.id})">Bewerken</button>` : ''}
           ${isAdminUser && !s.is_cancelled && !s.is_private
-            ? `<button class="btn btn--outline btn--sm" onclick="toggleSlotBooking(${s.id}, ${!s.booking_closed}, 'slots')">${s.booking_closed ? 'Boeken openzetten' : 'Boeken dichtzetten'}</button>`
+            ? `<button class="btn btn--outline btn--sm" onclick="toggleSlotBooking(${s.id}, ${!s.booking_closed})">${s.booking_closed ? 'Boeken openzetten' : 'Boeken dichtzetten'}</button>`
             : ''}
           ${s.is_private && !s.is_cancelled
             ? `<button class="btn btn--outline btn--sm" onclick="copySlotLink(${s.id}, this)">Kopieer link</button>`
@@ -1478,15 +1478,14 @@
   };
 
   // Online boeken voor publiek dicht/open (slot blijft zichtbaar als "gesloten")
-  window.toggleSlotBooking = async function (id, closed, from) {
+  window.toggleSlotBooking = async function (id, closed) {
     try {
       await apiOk('/slots/' + id + '/booking-closed', { method: 'PATCH', body: JSON.stringify({ closed }) });
     } catch (e) {
       alert(e.message || tr('Opslaan mislukt.', 'Saving failed.'));
       return;
     }
-    if (from === 'schedule') loadSchedule({ silent: true });
-    else loadSlots();
+    loadSlots();
   };
 
   window.cancelSlot = function (id) {
@@ -1705,7 +1704,8 @@
       }
     });
 
-    const slots = [...slotMap.values()];
+    // Slots met boeken dicht niet in het rooster, tenzij er al gasten geboekt staan
+    const slots = [...slotMap.values()].filter(sl => !sl.booking_closed || sl.bookings.length);
 
     scheduleUsers = {};
     scheduleCheckins = {};
@@ -1761,8 +1761,7 @@
               <div class="slot-color-dot" style="background:${sl.color}"></div>
               <div>
                 <div class="slot-card__name">${escapeHtml(sl.session_name)}${sl.edition ? ` <span style="font-weight:600;color:#B23A0F;font-size:12px;">✨ ${escapeHtml(sl.edition)}</span>` : ''}</div>
-                <div class="slot-card__time">${sl.start_time} – ${sl.end_time}${sl.booking_closed ? ` <span style="display:inline-flex;align-items:center;background:#FFEBEE;color:#C62828;border-radius:100px;padding:2px 8px;font-size:11px;font-weight:700;margin-left:4px;">🔒 ${tr('Boeken dicht', 'Booking closed')}</span>` : ''}</div>
-                ${isAdminUser ? `<button class="btn btn--outline btn--sm" style="margin-top:6px;padding:4px 10px;font-size:11px;" onclick="toggleSlotBooking(${sl.slot_id}, ${!sl.booking_closed}, 'schedule')">${sl.booking_closed ? tr('Boeken openzetten', 'Open booking') : tr('Boeken dichtzetten', 'Close booking')}</button>` : ''}
+                <div class="slot-card__time">${sl.start_time} – ${sl.end_time}</div>
               </div>
             </div>
             <div class="slot-capacity-bar">

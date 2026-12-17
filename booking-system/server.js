@@ -230,7 +230,7 @@ app.get('/api/upcoming-slots', async (req, res) => {
 
   const havingClause = includeFull
     ? ''
-    : `HAVING ts.booking_closed = FALSE AND (COALESCE(ts.max_capacity, st.max_capacity)) - COALESCE(SUM(CASE WHEN b.status != 'cancelled' AND (b.hold_until IS NULL OR b.hold_until > NOW()) THEN b.group_size ELSE 0 END), 0) > 0`;
+    : `HAVING (COALESCE(ts.max_capacity, st.max_capacity)) - COALESCE(SUM(CASE WHEN b.status != 'cancelled' AND (b.hold_until IS NULL OR b.hold_until > NOW()) THEN b.group_size ELSE 0 END), 0) > 0`;
 
   const { rows: slots } = await getPool().query(`
     SELECT ts.id, ts.session_type_id, ts.date, ts.start_time, ts.end_time,
@@ -249,7 +249,7 @@ app.get('/api/upcoming-slots', async (req, res) => {
     FROM time_slots ts
     JOIN session_types st ON st.id = ts.session_type_id
     LEFT JOIN bookings b ON b.time_slot_id = ts.id
-    WHERE ts.is_cancelled = FALSE AND ts.is_private = FALSE
+    WHERE ts.is_cancelled = FALSE AND ts.is_private = FALSE AND ts.booking_closed = FALSE
       -- date/start_time zijn VARCHAR; vergelijk als timestamp in NL-tijd (server draait in UTC)
       AND (ts.date::text || ' ' || ts.start_time)::timestamp > NOW() AT TIME ZONE 'Europe/Amsterdam'
     GROUP BY ts.id, st.name, st.price_cents, st.color, st.duration_min, st.id, st.max_capacity

@@ -467,15 +467,11 @@
           descriptionLine(s) +
           ambientLine(s) +
           buddyLine(s) +
-          // Boeken dicht (door SOKI gesloten): geen wachtlijst
-          (s.booking_closed
-            ? '<div class="slot-item__info spots--red">' + ((typeof SOKI_LANG !== 'undefined' && SOKI_LANG === 'nl') ? 'Online boeken gesloten' : 'Online booking closed') + '</div>'
-            : '<div class="slot-item__info spots--red">' + t('booking.slot.full') + '</div>') +
+          '<div class="slot-item__info spots--red">' + t('booking.slot.full') + '</div>' +
         '</div>' +
-        (s.booking_closed ? '' :
         '<div>' +
           '<button class="btn btn--outline btn--sm waitlist-join-btn" data-slot-id="' + s.id + '" style="font-size:12px;padding:6px 14px;">' + t('booking.slot.waitlist') + '</button>' +
-        '</div>') +
+        '</div>' +
       '</div>';
     }).join('');
 

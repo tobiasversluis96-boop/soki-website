@@ -1089,6 +1089,7 @@ const queries = {
         AND ts.date BETWEEN $2 AND $3
         AND ts.is_cancelled = FALSE
         AND ts.is_private = FALSE
+        AND ts.booking_closed = FALSE
       GROUP BY ts.id, st.id
       ORDER BY ts.date, ts.start_time
     `, [sessionTypeId, from, to]);
