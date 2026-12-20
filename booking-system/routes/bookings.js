@@ -15,6 +15,9 @@ const { isSpecial, isCustom, noCredits } = require('../utils/special');
 
 const router = express.Router();
 
+// Max personen per gewone boeking; grotere groepen boeken de hele sessie privé
+const MAX_GROUP = 8;
+
 // Wat de klant van een slot te zien krijgt (geen interne notities e.d.)
 function publicSlot(slot) {
   const capacity = slot.max_capacity || slot.type_capacity;
@@ -94,7 +97,23 @@ router.post('/', requireAuth, async (req, res) => {
   );
   const spotsLeft = capacity - slot.booked + ownPendingRows[0].seats;
 
-  if (slot.is_private) {
+  // Hele sessie uitkopen: groep groter dan het maximum per boeking, alleen als
+  // er nog niemand anders in het slot zit. De boeking claimt alle plekken
+  // (group_size = capaciteit) voor capaciteit × prijs p.p.; party_size is het
+  // echte aantal gasten (voor rooster, mails en het Kantine-diner).
+  const isBuyout = req.body.buyout === true && !slot.is_private;
+  let partySize = null;
+  if (isBuyout) {
+    const n = parseInt(group_size, 10);
+    if (isCustom(slot) || !(slot.price_cents > 0) || capacity <= MAX_GROUP)
+      return res.status(400).json({ error: 'Deze sessie kan niet privé worden geboekt. / This session cannot be booked privately.', code: 'BUYOUT_UNAVAILABLE' });
+    if (spotsLeft < capacity)
+      return res.status(409).json({ error: 'Er zijn al boekingen voor deze sessie, dus privé boeken kan niet meer. Mail hello@sokisocialsauna.nl voor privéverhuur. / This session already has bookings, so it can no longer be booked privately.', code: 'BUYOUT_TAKEN' });
+    if (!(n > MAX_GROUP) || n > capacity)
+      return res.status(400).json({ error: `Privé boeken kan voor ${MAX_GROUP + 1} tot ${capacity} personen.`, code: 'BUYOUT_SIZE' });
+    partySize = n;
+    group_size = capacity;
+  } else if (slot.is_private) {
     // Privéverhuur: één boeking claimt het hele slot voor de afgesproken totaalprijs;
     // group_size van de client wordt genegeerd zodat de prijs niet te manipuleren is.
     if (spotsLeft <= 0)
@@ -102,7 +121,7 @@ router.post('/', requireAuth, async (req, res) => {
     group_size = spotsLeft;
   } else if (group_size < 1 || group_size > 15) {
     return res.status(400).json({ error: 'group_size must be between 1 and 15' });
-  } else if (group_size > 8) {
+  } else if (group_size > MAX_GROUP) {
     // Max 8 p.p. boeking; grotere groepen alleen via privéverhuur (rust voor
     // andere bezoekers) - daarvoor moet je contact opnemen.
     return res.status(400).json({
@@ -117,7 +136,7 @@ router.post('/', requireAuth, async (req, res) => {
   // Community Rate: goedkopere plek op rustige sessies, alleen solo, max 2 per
   // sessie en 1 p.p., vrijgegeven vanaf 24u vooraf, niet combineerbaar met
   // kortingen of credits. Zie utils/community-rate.js voor de spelregels.
-  const isCommunity = req.body.community_rate === true;
+  const isCommunity = req.body.community_rate === true && !isBuyout;
   const communityRules = isCommunity ? require('../utils/community-rate') : null;
   if (isCommunity) {
     if (group_size !== 1)
@@ -180,7 +199,7 @@ router.post('/', requireAuth, async (req, res) => {
   // accounthouder), niet bij privéverhuur of gratis sessies.
   let cotenantCents = 0;
   let isHuurder = false;
-  if (!isFree && !slot.is_private && !isCommunity && slot.price_cents > 0) {
+  if (!isFree && !slot.is_private && !isCommunity && !isBuyout && slot.price_cents > 0) {
     const bookingUser = await queries.getUserById(req.user.userId);
     const pct = bookingUser ? Number(bookingUser.discount_pct) || 0 : 0;
     isHuurder = pct > 0;
@@ -205,7 +224,7 @@ router.post('/', requireAuth, async (req, res) => {
   const KANTINE_ADDON_CENTS = isHuurder ? 1000 : 1200;
   let kantineCents = 0;
   if (kantine_addon === true && !isFree && !slot.is_private && !isCustom(slot) && slot.price_cents > 0)
-    kantineCents = KANTINE_ADDON_CENTS * group_size;
+    kantineCents = KANTINE_ADDON_CENTS * (partySize || group_size);
 
   if (!isFree && promo_code) {
     const bookingTotal = grossTotal - cotenantCents + kantineCents;
@@ -292,6 +311,8 @@ router.post('/', requireAuth, async (req, res) => {
   let booking;
   try {
     booking = await queries.createBooking(req.user.userId, slot_id, group_size, totalCents, isFree ? 0 : kantineCents, isCommunity);
+    if (isBuyout)
+      await getPool().query('UPDATE bookings SET is_buyout = TRUE, party_size = $2 WHERE id = $1', [booking.id, partySize]);
   } catch (err) {
     if (err.code === 'NO_CAPACITY')
       return res.status(409).json({ error: err.message, spots_left: err.spots_left });
@@ -543,7 +564,7 @@ router.post('/:id/confirm-member', requireAuth, async (req, res) => {
   const { CREDIT_COST, membershipEndsAt } = require('./subscriptions');
   const slot = await queries.getSlotById(booking.time_slot_id);
   if (!slot) return res.status(404).json({ error: 'Slot not found' });
-  if (slot.is_private)
+  if (slot.is_private || booking.is_buyout)
     return res.status(400).json({ error: 'Privéverhuur kan niet met membershipcredits worden geboekt.' });
   if (noCredits(slot))
     return res.status(400).json({ error: 'Deze sessie valt buiten het membership en de strippenkaart. / This session is not covered by memberships or punch passes.', code: 'SPECIAL_NO_CREDITS' });

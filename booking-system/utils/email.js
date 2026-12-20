@@ -67,10 +67,11 @@ async function sendBookingConfirmation(booking) {
       DATE:           formatDate(booking.date),
       START_TIME:     booking.start_time,
       END_TIME:       booking.end_time,
-      GROUP_SIZE:     booking.group_size,
+      GROUP_SIZE:     booking.party_size || booking.group_size,
       // Lege string bij boekingen zonder combi-deal: de Brevo-template plakt deze
       // param direct in het detailblok, dus de regel verdwijnt dan volledig.
-      KANTINE_LINE:   booking.kantine_addon_cents > 0 ? 'Combi ticket Kantine: vegan 2-gangendiner / vegan 2-course dinner ✓<br>' : '',
+      KANTINE_LINE:   (booking.is_buyout ? 'Hele sessie privé / Private session ✓<br>' : '')
+        + (booking.kantine_addon_cents > 0 ? 'Combi ticket Kantine: vegan 2-gangendiner / vegan 2-course dinner ✓<br>' : ''),
       // Alleen gevuld bij slots met een artiest (Ambient): lege string laat de
       // regel in de template volledig verdwijnen.
       ARTIST_LINE:    booking.artist ? `DJ: ${booking.artist}<br>` : '',
@@ -93,7 +94,7 @@ async function sendReminderEmail(booking) {
       DATE:          formatDate(booking.date),
       START_TIME:    booking.start_time,
       END_TIME:      booking.end_time,
-      GROUP_SIZE:    booking.group_size,
+      GROUP_SIZE:    booking.party_size || booking.group_size,
       TOTAL:         `€${(booking.total_cents / 100).toFixed(2)}`,
       ARTIST_LINE:   booking.artist ? `DJ: ${booking.artist}<br>` : '',
       CHECKIN_URL:   `${process.env.BASE_URL || 'http://localhost:3001'}/ticket?bid=${booking.id}&sig=${generateCheckinSig(booking.id)}`,
@@ -574,7 +575,7 @@ async function sendCustomBookingEmail(booking, kind) {
           <strong style="font-size:18px;">${name}</strong><br>
           ${dateNl} &middot; ${booking.start_time}&ndash;${booking.end_time}<br>
           <span style="color:#6b3a24;">${dateEn}</span><br>
-          Aantal personen / Group size: ${booking.group_size}<br>
+          Aantal personen / Group size: ${booking.party_size || booking.group_size}${booking.is_buyout ? ' (hele sessie privé / private session)' : ''}<br>
           ${reminder ? '' : `Totaal / Total: &euro;${(total / 100).toFixed(2)}<br>`}
           <span style="font-size:13px;">Boekingsnummer / Booking no.: #${booking.id}</span>
         </div>

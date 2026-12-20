@@ -358,7 +358,7 @@ function kantineScanInfo(booking) {
     session_name: booking.session_name,
     status:       booking.status,
     combi,
-    diners:       combi ? booking.group_size : 0,
+    diners:       combi ? (booking.party_size || booking.group_size) : 0,
     redeemed_at:  booking.kantine_redeemed_at || null,
   };
 }
@@ -416,7 +416,7 @@ app.get('/api/checkin/:bookingId', async (req, res) => {
     date:          booking.date,
     start_time:    booking.start_time,
     end_time:      booking.end_time,
-    group_size:    booking.group_size,
+    group_size:    booking.party_size || booking.group_size,
     kantine_addon_cents: booking.kantine_addon_cents || 0,
     checked_in:    booking.checked_in,
     qr_data_url,

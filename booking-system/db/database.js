@@ -407,6 +407,10 @@ async function initializeDB() {
   // Boeken dicht voor publiek: slot blijft zichtbaar, maar online boeken en de
   // wachtlijst zijn uit. Admin (walk-in, handmatig) kan nog wel boeken.
   await pool.query('ALTER TABLE time_slots ADD COLUMN IF NOT EXISTS booking_closed BOOLEAN NOT NULL DEFAULT FALSE');
+  // Hele sessie uitkopen (groep groter dan 8, slot nog leeg): de boeking claimt
+  // alle plekken (group_size = capaciteit); party_size is het echte aantal gasten.
+  await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS is_buyout BOOLEAN NOT NULL DEFAULT FALSE');
+  await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS party_size INTEGER');
   // Custom sessietypes (bijv. massages), zelf aan te maken in het admin panel:
   // geen saunabezoek (telt niet als bezoek), buiten membership/strippenkaart.
   // Optioneel een externe link: dan boekt de gast via die website en niet bij SOKI.
@@ -1290,7 +1294,7 @@ const queries = {
   getKantineCombiStats: async () => {
     const { rows } = await pool.query(`
       SELECT ts.date, ts.start_time, ts.end_time, st.name AS session_name,
-             SUM(b.group_size)::int AS diners, COUNT(*)::int AS bookings,
+             SUM(COALESCE(b.party_size, b.group_size))::int AS diners, COUNT(*)::int AS bookings,
              COUNT(*) FILTER (WHERE u.discount_pct > 0)::int AS huurders
       FROM bookings b
       JOIN users u ON u.id = b.user_id
@@ -1317,6 +1321,8 @@ const queries = {
         COALESCE(ts.max_capacity, st.max_capacity) AS capacity,
         b.id          AS booking_id,
         b.group_size,
+        b.is_buyout,
+        b.party_size,
         b.status,
         b.checked_in,
         b.is_community_rate,

@@ -1690,7 +1690,9 @@
           user_id:       r.user_id,
           customer_name: r.customer_name,
           customer_email:r.customer_email,
-          group_size:    r.group_size,
+          // Hele sessie privé: echte groepsgrootte tonen (de boeking claimt alle plekken)
+          group_size:    r.is_buyout && r.party_size ? r.party_size : r.group_size,
+          is_buyout:     !!r.is_buyout,
           checked_in:    r.checked_in,
           admin_notes:   r.admin_notes || '',
           private_notes: r.admin_notes_private || '',
@@ -1740,7 +1742,7 @@
         ? sl.bookings.map(b => `
             <div class="checkin-row ${b.checked_in ? 'checkin-row--in' : ''}" id="checkin-row-${b.id}">
               <div class="checkin-row__info" ${b.user_id ? `style="cursor:pointer" title="${tr('Klik om notities te bewerken', 'Click to edit notes')}" onclick="openScheduleNotes(${b.user_id})"` : ''}>
-                <div class="checkin-row__name">${escapeHtml(b.customer_name)}${payBadge(b)}${b.is_community ? ' <span style="display:inline-flex;align-items:center;background:#E8F5E9;color:#2E7D32;border-radius:100px;padding:2px 8px;font-size:11px;font-weight:700;margin-left:4px;vertical-align:middle;">Community</span>' : ''}</div>
+                <div class="checkin-row__name">${escapeHtml(b.customer_name)}${b.is_buyout ? ` <span title="${tr('Hele sessie privé uitgekocht', 'Entire session bought out')}" style="display:inline-flex;align-items:center;background:#EDE7F6;color:#4527A0;border-radius:100px;padding:2px 8px;font-size:11px;font-weight:700;margin-left:4px;vertical-align:middle;">🔒 ${tr('Privé sessie', 'Private session')}</span>` : ''}${payBadge(b)}${b.is_community ? ' <span style="display:inline-flex;align-items:center;background:#E8F5E9;color:#2E7D32;border-radius:100px;padding:2px 8px;font-size:11px;font-weight:700;margin-left:4px;vertical-align:middle;">Community</span>' : ''}</div>
                 <div class="checkin-row__meta">${escapeHtml(b.customer_email)} · ${b.group_size} ${b.group_size === 1 ? tr('persoon', 'person') : tr('personen', 'people')} · ${b.past_visits === 0 ? tr('🌱 eerste bezoek', '🌱 first visit') : b.past_visits + tr('× eerder geweest', '× visited before')}</div>
                 ${sl.is_aufguss ? aufgussHistoryLine(b) : ''}
                 ${b.admin_notes ? `<div class="checkin-row__notes">📝 ${escapeHtml(b.admin_notes)}</div>` : ''}

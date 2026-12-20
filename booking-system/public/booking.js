@@ -31,6 +31,7 @@
     cotenantCents: 0,
     kantineAddon:  false,
     communityRate: false,
+    buyout:        false, // hele sessie privé (groep > 8, slot nog leeg)
     stripe:         null,
     stripeElements: null,
     clientSecret:   null,
@@ -51,6 +52,25 @@
     }).catch(function () {
       return { error: t('booking.error.server') };
     });
+  }
+
+  var MAX_GROUP = 8;
+  function L(nl, en) { return (typeof SOKI_LANG !== 'undefined' && SOKI_LANG === 'nl') ? nl : en; }
+
+  function perPersonCents() {
+    return (state.slot && state.slot.price_cents !== undefined && state.slot.price_cents !== null)
+      ? state.slot.price_cents : (state.sessionType ? state.sessionType.price_cents : 0);
+  }
+  // Hele sessie privé: alleen bij betaalde gewone sessies met meer plekken dan
+  // het maximum per boeking, en alleen zolang er nog niemand geboekt heeft
+  function canBuyout() {
+    var s = state.slot;
+    if (!s || s.is_private || s.is_custom || (state.sessionType && state.sessionType.is_custom)) return false;
+    var cap = s.capacity || 0;
+    return perPersonCents() > 0 && cap > MAX_GROUP && s.spots_left >= cap;
+  }
+  function buyoutCents() {
+    return perPersonCents() * (state.slot ? state.slot.capacity : 0);
   }
 
   function eur(cents) {
@@ -133,9 +153,11 @@
       [t('booking.summary.time'),    state.slot.start_time + ' – ' + state.slot.end_time],
       [t('booking.summary.group'),   personStr(state.groupSize)],
     ];
+    if (state.buyout) rows.push([L('Privé sessie', 'Private session'), L('Hele sauna alleen voor jullie', 'Entire sauna just for you')]);
     if (includeTotal !== false) {
       var perPerson = (state.slot && state.slot.price_cents !== undefined && state.slot.price_cents !== null) ? state.slot.price_cents : state.sessionType.price_cents;
-      var computedTotal = ((state.slot && state.slot.is_private) ? state.slot.price_cents : perPerson * state.groupSize) + kantineCents();
+      var computedTotal = ((state.slot && state.slot.is_private) ? state.slot.price_cents
+        : state.buyout ? buyoutCents() : perPerson * state.groupSize) + kantineCents();
       if (communityActive()) {
         computedTotal = state.slot.community_price_cents + kantineCents();
         rows.push([t('booking.community.title'), eur(state.slot.community_price_cents)]);
@@ -226,7 +248,8 @@
         api('/bookings/' + resumeId).then(function (b) {
           if (!b || b.error || b.status !== 'pending') return;
           state.bookingId  = b.id;
-          state.groupSize  = b.group_size;
+          state.groupSize  = b.party_size || b.group_size;
+          state.buyout     = !!b.is_buyout;
           state.totalCents = b.total_cents;
           state.slot = {
             id:         b.time_slot_id,
@@ -661,6 +684,7 @@
 
   function selectSlot() {
     resetBookingState();
+    state.buyout = false;
     // Load saved group size preference (max 8 per boeking)
     var saved = parseInt(localStorage.getItem('soki_last_group_size'));
     if (saved && saved >= 1 && saved <= Math.min(state.slot ? state.slot.spots_left : 15, 8)) {
@@ -673,6 +697,46 @@
   }
 
   // ─── Step 3: Group size ───────────────────────────────────────────────────
+  // Uitleg bij "hele sessie privé": eerst als aanbod (bij 8 personen), daarna
+  // als bevestiging dat de sessie privé is en wat dat kost.
+  function renderBuyoutBox(buyoutOk) {
+    var box = document.getElementById('group-buyout-box');
+    if (!box) return;
+    if (!buyoutOk || (!state.buyout && state.groupSize < MAX_GROUP)) { box.style.display = 'none'; return; }
+    var cap = state.slot.capacity;
+    var price = eur(buyoutCents());
+    var pp = eur(perPersonCents());
+    box.style.display = 'block';
+    if (state.buyout) {
+      box.innerHTML =
+        '<strong style="color:var(--brown,#4A1C0C);">🔒 ' + L('Deze sessie is privé voor jullie groep', 'This session is private for your group') + '</strong><br>' +
+        '<span>' + L('Niemand anders kan deze sessie nog boeken: de sauna is van ' + state.slot.start_time + ' tot ' + state.slot.end_time + ' alleen van jullie.',
+                    'Nobody else can book this session: the sauna is yours alone from ' + state.slot.start_time + ' to ' + state.slot.end_time + '.') + '</span><br>' +
+        '<span>' + L('Je betaalt de volledige sessie: ' + cap + ' plekken × ' + pp + ' = <strong>' + price + '</strong>, ongeacht met hoeveel jullie komen (max. ' + cap + ').',
+                    'You pay for the full session: ' + cap + ' spots × ' + pp + ' = <strong>' + price + '</strong>, regardless of how many of you come (max. ' + cap + ').') + '</span>' +
+        '<br><a href="#" id="buyout-cancel" style="display:inline-block;margin-top:0.4rem;color:var(--terra,#D94D1A);font-weight:600;">' + L('Toch niet privé (max. 8 personen)', 'Not private after all (max. 8 people)') + '</a>';
+      document.getElementById('buyout-cancel').onclick = function (e) {
+        e.preventDefault();
+        state.buyout = false;
+        state.groupSize = MAX_GROUP;
+        resetBookingState();
+        updateGroup();
+      };
+    } else {
+      box.innerHTML =
+        '<strong style="color:var(--brown,#4A1C0C);">' + L('Met meer dan 8 personen?', 'More than 8 people?') + '</strong><br>' +
+        '<span>' + L('Er heeft nog niemand geboekt voor deze sessie, dus je kunt hem helemaal privé boeken. De sauna is dan alleen voor jullie groep (tot ' + cap + ' personen). Je betaalt de volledige sessie: ' + cap + ' × ' + pp + ' = <strong>' + price + '</strong>.',
+                    'Nobody has booked this session yet, so you can book it entirely private. The sauna is then just for your group (up to ' + cap + ' people). You pay for the full session: ' + cap + ' × ' + pp + ' = <strong>' + price + '</strong>.') + '</span>' +
+        '<br><button type="button" class="btn btn--primary btn--sm" id="buyout-start" style="margin-top:0.6rem;">' + L('Hele sessie privé boeken', 'Book the entire session privately') + '</button>';
+      document.getElementById('buyout-start').onclick = function () {
+        state.buyout = true;
+        state.groupSize = MAX_GROUP + 1;
+        resetBookingState();
+        updateGroup();
+      };
+    }
+  }
+
   function updateGroup() {
     var sessEl = document.getElementById('step3-session');
     if (sessEl && state.slot && state.sessionType) {
@@ -697,16 +761,22 @@
       return;
     }
     var spotsLeft = state.slot ? state.slot.spots_left : 15;
-    var maxGroup  = Math.min(spotsLeft, 8);
+    var buyoutOk  = canBuyout();
+    if (!buyoutOk || state.groupSize <= MAX_GROUP) state.buyout = false;
+    var maxGroup  = state.buyout ? state.slot.capacity : (buyoutOk ? MAX_GROUP + 1 : Math.min(spotsLeft, MAX_GROUP));
     if (state.groupSize > maxGroup) state.groupSize = maxGroup;
-    if (contactBox) contactBox.style.display = (state.groupSize >= 8 && spotsLeft > 8) ? 'block' : 'none';
+    // Boven de 8 zonder privé-optie (er zijn al boekingen): melding + link naar privéverhuur
+    if (contactBox) contactBox.style.display = (!buyoutOk && state.groupSize >= MAX_GROUP && spotsLeft > MAX_GROUP) ? 'block' : 'none';
+    renderBuyoutBox(buyoutOk);
     document.getElementById('group-count').textContent = state.groupSize;
-    var perPerson = (state.slot && state.slot.price_cents !== undefined && state.slot.price_cents !== null) ? state.slot.price_cents : state.sessionType.price_cents;
-    document.getElementById('group-total').textContent = perPerson === 0 ? t('booking.free') : eur(perPerson * state.groupSize + kantineCents());
+    var perPerson = perPersonCents();
+    document.getElementById('group-total').textContent = perPerson === 0 ? t('booking.free')
+      : eur((state.buyout ? buyoutCents() : perPerson * state.groupSize) + kantineCents());
     document.getElementById('group-caption').textContent =
       personStr(state.groupSize) +
-      (spotsLeft <= 5 ? ' · ' + spotsLeft + ' ' + t('booking.spots.left') : '') +
-      (state.groupSize >= 8 && spotsLeft > 8 ? ' · ' + t('booking.group.max') : '');
+      (state.buyout ? ' · ' + L('hele sessie privé', 'entire session private') : '') +
+      (!state.buyout && spotsLeft <= 5 ? ' · ' + spotsLeft + ' ' + t('booking.spots.left') : '') +
+      (!buyoutOk && state.groupSize >= MAX_GROUP && spotsLeft > MAX_GROUP ? ' · ' + t('booking.group.max') : '');
     document.getElementById('group-minus').disabled = state.groupSize <= 1;
     document.getElementById('group-plus').disabled  = state.groupSize >= maxGroup;
   }
@@ -857,7 +927,7 @@
       if (state.bookingId) { showConfirmation(); return; }
       api('/bookings', {
         method: 'POST',
-        body: JSON.stringify({ slot_id: state.slot.id, group_size: state.groupSize, kantine_addon: state.kantineAddon, community_rate: communityActive() }),
+        body: JSON.stringify({ slot_id: state.slot.id, group_size: state.groupSize, kantine_addon: state.kantineAddon, community_rate: communityActive(), buyout: state.buyout }),
       }).then(function (bRes) {
         if (bRes.error) {
           // Still show payment step so error is visible
@@ -921,7 +991,7 @@
     // niet combineerbaar met credits; niet bij specials: die vallen buiten
     // membership en strippenkaart)
     var isSpecialSlot = !!(state.slot && (state.slot.is_special || state.slot.is_custom)) || !!(state.sessionType && state.sessionType.is_custom) || /^special$/i.test(state.sessionType && state.sessionType.name || '');
-    if (state.token && !communityActive() && !(state.slot && state.slot.is_private) && !isSpecialSlot) {
+    if (state.token && !communityActive() && !state.buyout && !(state.slot && state.slot.is_private) && !isSpecialSlot) {
       fetch('/api/subscriptions/credit-cost', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.token },
@@ -964,7 +1034,7 @@
     if (state.bookingId) { callback(); return; }
     api('/bookings', {
       method: 'POST',
-      body: JSON.stringify({ slot_id: state.slot.id, group_size: state.groupSize, kantine_addon: state.kantineAddon, community_rate: communityActive() }),
+      body: JSON.stringify({ slot_id: state.slot.id, group_size: state.groupSize, kantine_addon: state.kantineAddon, community_rate: communityActive(), buyout: state.buyout }),
     }).then(function (bRes) {
       if (bRes.error) { document.getElementById('stripe-errors').textContent = bRes.error; return; }
       state.bookingId  = bRes.booking_id;
@@ -1148,7 +1218,7 @@
 
     api('/bookings', {
       method: 'POST',
-      body: JSON.stringify({ slot_id: state.slot.id, group_size: state.groupSize, kantine_addon: state.kantineAddon, community_rate: communityActive() }),
+      body: JSON.stringify({ slot_id: state.slot.id, group_size: state.groupSize, kantine_addon: state.kantineAddon, community_rate: communityActive(), buyout: state.buyout }),
     }).then(function (bRes) {
       if (bRes.error) { showPaymentError(bRes.error); return; }
       state.bookingId  = bRes.booking_id;
@@ -1275,8 +1345,11 @@
       if (state.groupSize > 1) { state.groupSize--; resetBookingState(); updateGroup(); }
     });
     document.getElementById('group-plus').addEventListener('click', function () {
-      if (state.groupSize < Math.min(state.slot ? state.slot.spots_left : 15, 8)) {
+      var max = state.buyout ? state.slot.capacity : (canBuyout() ? MAX_GROUP + 1 : Math.min(state.slot ? state.slot.spots_left : 15, MAX_GROUP));
+      if (state.groupSize < max) {
         state.groupSize++;
+        // Voorbij de 8 personen: dan wordt het de hele sessie privé
+        if (state.groupSize > MAX_GROUP) state.buyout = true;
         resetBookingState();
         updateGroup();
       }
@@ -1405,7 +1478,7 @@
 
       api('/bookings', {
         method: 'POST',
-        body: JSON.stringify({ slot_id: state.slot.id, group_size: state.groupSize, promo_code: code, kantine_addon: state.kantineAddon }),
+        body: JSON.stringify({ slot_id: state.slot.id, group_size: state.groupSize, promo_code: code, kantine_addon: state.kantineAddon, buyout: state.buyout }),
       }).then(function (res) {
         applyBtn.disabled = false;
         if (res.error) {

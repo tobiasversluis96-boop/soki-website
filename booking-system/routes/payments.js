@@ -30,7 +30,7 @@ router.post('/create-intent', requireAuth, async (req, res) => {
   if (req.body.use_credits === true) {
     const { CREDIT_COST } = require('./subscriptions');
     const slot = await queries.getSlotById(booking.time_slot_id);
-    if (!slot || slot.is_private)
+    if (!slot || slot.is_private || booking.is_buyout)
       return res.status(400).json({ error: 'Deze sessie kan niet met credits worden geboekt.' });
     if (require('../utils/special').noCredits(slot))
       return res.status(400).json({ error: 'Deze sessie valt buiten het membership en de strippenkaart. / This session is not covered by memberships or punch passes.', code: 'SPECIAL_NO_CREDITS' });

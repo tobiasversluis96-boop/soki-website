@@ -78,7 +78,7 @@
         '<div class="history-item__name">' + esc(b.session_name) + editionTag(b) + '</div>' +
         '<div class="history-item__meta">' +
           fmtDate(b.date) + ' · ' + b.start_time + '–' + b.end_time +
-          ' · ' + personStr(b.group_size) +
+          ' · ' + personStr(b.party_size || b.group_size) + (b.is_buyout ? ' · ' + (typeof SOKI_LANG !== 'undefined' && SOKI_LANG === 'nl' ? 'privé sessie' : 'private session') : '') +
           (b.kantine_addon_cents > 0 ? ' · ' + t('account.kantine') : '') +
         '</div>' +
         statusBadge(b.status) +
@@ -249,7 +249,7 @@
                 '<div class="history-item__name">' + esc(b.session_name) + editionTag(b) + '</div>' +
                 '<div class="history-item__meta">' +
                   fmtDate(b.date) + ' · ' + b.start_time + '–' + b.end_time +
-                  ' · ' + personStr(b.group_size) +
+                  ' · ' + personStr(b.party_size || b.group_size) + (b.is_buyout ? ' · ' + (typeof SOKI_LANG !== 'undefined' && SOKI_LANG === 'nl' ? 'privé sessie' : 'private session') : '') +
                   (b.kantine_addon_cents > 0 ? ' · ' + t('account.kantine') : '') +
                 '</div>' +
                 '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
