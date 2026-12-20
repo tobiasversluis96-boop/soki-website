@@ -622,6 +622,57 @@ async function sendBookingMovedEmail(booking, oldBooking) {
   });
 }
 
+// Deel van een groepsboeking geannuleerd: bevestiging met het nieuwe aantal
+// personen en wat er wordt terugbetaald
+async function sendPartialCancelEmail(booking, c) {
+  const fmt = (date, locale) => {
+    const [y, m, d] = String(date).slice(0, 10).split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  };
+  const eur = cents => `&euro;${(cents / 100).toFixed(2)}`;
+  const dateNl = fmt(c.date || booking.date, 'nl-NL'), dateEn = fmt(c.date || booking.date, 'en-GB');
+  const n = booking.group_size;
+  const p = c.persons;
+  let refundNl, refundEn;
+  if (c.stripe_refund_cents > 0 || c.gift_refund_cents > 0) {
+    const parts = [];
+    if (c.stripe_refund_cents > 0) parts.push(eur(c.stripe_refund_cents));
+    const nl = parts.length ? `${parts[0]} wordt teruggestort op je rekening (${c.refund_pct}%)` : '';
+    const en = parts.length ? `${parts[0]} will be refunded to your account (${c.refund_pct}%)` : '';
+    const giftNl = c.gift_refund_cents > 0 ? `${eur(c.gift_refund_cents)} gaat terug op je cadeaubon` : '';
+    const giftEn = c.gift_refund_cents > 0 ? `${eur(c.gift_refund_cents)} goes back onto your gift card` : '';
+    refundNl = [nl, giftNl].filter(Boolean).join(' en ') + '.';
+    refundEn = [en, giftEn].filter(Boolean).join(' and ') + '.';
+  } else if (c.value_cents > 0) {
+    refundNl = 'Omdat je binnen 24 uur voor de sessie annuleert, wordt er niets terugbetaald.';
+    refundEn = 'Because you cancelled within 24 hours of the session, there is no refund.';
+  } else {
+    refundNl = 'Er is niets terug te betalen.';
+    refundEn = 'There is nothing to refund.';
+  }
+  await getClient().transactionalEmails.sendTransacEmail({
+    to: [{ email: booking.customer_email, name: booking.customer_name }],
+    sender: {
+      email: process.env.EMAIL_FROM,
+      name:  process.env.EMAIL_FROM_NAME || 'SOKI Social Sauna',
+    },
+    subject: `Je boeking is aangepast naar ${n} ${n === 1 ? 'persoon' : 'personen'} / Your booking has been updated`,
+    htmlContent: emailLayout('Je boeking is aangepast', `
+        <p style="margin:0 0 16px;">Hoi ${escapeHtml(booking.customer_name)},</p>
+        <p style="margin:0 0 16px;">Je hebt ${p} ${p === 1 ? 'persoon' : 'personen'} van je boeking geannuleerd. De rest van je boeking blijft gewoon staan:<br>
+           <span style="color:${EMAIL_MUTED};">You cancelled ${p} ${p === 1 ? 'person' : 'people'} from your booking. The rest of your booking stays as it is:</span></p>
+        <div style="background-color:#ffffff;border-left:4px solid #f2c299;padding:14px 18px;border-radius:0 4px 4px 0;margin:0 0 16px;">
+          <strong>${escapeHtml(sessionLabel(booking))}</strong><br>
+          ${dateNl} &middot; ${booking.start_time}&ndash;${booking.end_time}<br>
+          <span style="color:${EMAIL_MUTED};">${dateEn}</span><br>
+          Nu / Now: ${n} ${n === 1 ? 'persoon / person' : 'personen / people'}${booking.kantine_addon_cents > 0 ? ' (incl. Kantine-diner / dinner)' : ''}
+        </div>
+        <p style="margin:0 0 16px;">${refundNl}<br>
+           <span style="color:${EMAIL_MUTED};">${refundEn}</span></p>
+        <p style="margin:0;color:${EMAIL_MUTED};font-size:13px;">Klopt er iets niet? Antwoord op deze mail. / Something not right? Just reply to this email.</p>`),
+  });
+}
+
 async function sendContactFormEmail({ name, email, message }) {
   await getClient().transactionalEmails.sendTransacEmail({
     to: [{ email: 'hello@sokisocialsauna.nl', name: 'SOKI Social Sauna' }],
@@ -678,6 +729,7 @@ async function unsubscribeFromMarketingList(email) {
 
 module.exports = {
   sendBookingConfirmation,
+  sendPartialCancelEmail,
   sendBookingCancelledEmail,
   sendBookingMovedEmail,
   sendPasswordResetEmail,

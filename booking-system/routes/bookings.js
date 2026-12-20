@@ -7,11 +7,12 @@ const express = require('express');
 const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 const { queries, getPool } = require('../db/database');
 const { requireAuth } = require('./auth');
-const { sendBookingConfirmation, sendSelfCancelledEmail } = require('../utils/email');
+const { sendBookingConfirmation, sendSelfCancelledEmail, sendPartialCancelEmail } = require('../utils/email');
 const { promoteWaitlist } = require('../utils/waitlist-promote');
 const { refundBookingCharge, cancelOpenIntent, recordKeptRevenue } = require('../utils/refunds');
 const nlTime = require('../utils/nl-time');
 const { isSpecial, isCustom, noCredits } = require('../utils/special');
+const { partialCancelError, computePartialCancel } = require('../utils/partial-cancel');
 
 const router = express.Router();
 
@@ -454,6 +455,12 @@ router.patch('/:id/cancel', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'Deze sessie is al begonnen of geweest en kan niet meer worden geannuleerd. / This session has already started and can no longer be cancelled.' });
   const refundPct = hoursUntil >= 48 ? 100 : (hoursUntil >= 24 ? 50 : 0);
 
+  // Voor een deel van de groep annuleren (persons < group_size); alle personen
+  // = gewoon de hele boeking annuleren (hieronder)
+  const persons = req.body && req.body.persons != null ? parseInt(req.body.persons, 10) : null;
+  if (persons !== null && persons < (Number(booking.group_size) || 1))
+    return partialCancel(req, res, booking, persons, refundPct, dateStr);
+
   // Annulering atomair claimen vóór de refund: twee parallelle cancel-verzoeken
   // zouden anders allebei een (deel)refund aanmaken. De claim geeft de actuele
   // betaalstatus terug (de webhook kan de betaling intussen bevestigd hebben).
@@ -532,6 +539,71 @@ router.patch('/:id/cancel', requireAuth, async (req, res) => {
     credits_lost: creditsLost || undefined,
     gift_restored_cents: giftRestored ? giftRestored.restored_cents : 0,
   });
+});
+
+// Deelannulering: zelfde voorwaarden als hierboven, alleen voor `persons`
+// personen. Eerst in de database vastleggen (incl. refunded_cents, zodat de
+// charge.refunded-webhook de boeking niet aanraakt), dan pas Stripe.
+async function partialCancel(req, res, booking, persons, refundPct, dateStr) {
+  const err = partialCancelError(booking, persons);
+  if (err) return res.status(400).json({ error: err, code: 'PARTIAL_NOT_ALLOWED' });
+  const c = computePartialCancel(booking, persons, refundPct);
+  const claimed = await queries.claimPartialCancel(booking.id, booking.group_size, c);
+  if (!claimed)
+    return res.status(409).json({ error: 'Je boeking is net gewijzigd. Vernieuw de pagina en probeer het opnieuw. / Your booking just changed, please refresh and try again.' });
+
+  if (c.stripe_refund_cents > 0) {
+    try {
+      await stripe.refunds.create({ payment_intent: booking.stripe_payment_intent_id, amount: c.stripe_refund_cents });
+    } catch (e) {
+      console.error(`Partial refund failed for booking #${booking.id}:`, e.message);
+      await queries.releasePartialCancel(booking.id, c);
+      return res.status(502).json({ error: 'Terugbetalen mislukt, je boeking is niet gewijzigd. Mail hello@sokisocialsauna.nl. / Refund failed, your booking was not changed.' });
+    }
+  }
+  if (c.gift_refund_cents > 0) await queries.restoreGiftCardAmount(booking.applied_gift_card_id, c.gift_refund_cents);
+
+  try {
+    await sendPartialCancelEmail({ ...booking, group_size: claimed.group_size }, { ...c, refund_pct: refundPct, date: dateStr });
+  } catch (e) {
+    console.error('Partial-cancel email failed (non-fatal):', e.message);
+  }
+  queries.auditLog({
+    actor_type: 'customer', actor_id: req.user.userId, action: 'booking_partly_cancelled',
+    target: `booking:${booking.id}`,
+    detail: `${persons} pers. (${booking.group_size} → ${claimed.group_size}), refund ${refundPct}% (${c.stripe_refund_cents} cents${c.gift_refund_cents ? ` + ${c.gift_refund_cents} bon` : ''})`,
+    ip: req.ip,
+  });
+
+  // Vrijgekomen plekken: wachtlijst
+  await promoteWaitlist(booking);
+
+  res.json({
+    ok: true,
+    partial: true,
+    persons,
+    group_size: claimed.group_size,
+    refund_pct: refundPct,
+    refunded: c.stripe_refund_cents > 0,
+    refund_amount_cents: c.stripe_refund_cents,
+    gift_restored_cents: c.gift_refund_cents,
+    kantine_refund_cents: c.kantine_refund_cents,
+  });
+}
+
+// GET /api/bookings/:id/cancel-preview?persons=n - wat je terugkrijgt bij het
+// annuleren voor n personen (voor de uitleg in het annuleervenster)
+router.get('/:id/cancel-preview', requireAuth, async (req, res) => {
+  const booking = await queries.getBookingById(req.params.id);
+  if (!booking) return res.status(404).json({ error: 'Booking not found' });
+  if (booking.user_id !== req.user.userId) return res.status(403).json({ error: 'Access denied' });
+  const hoursUntil = nlTime.hoursUntil(booking.date, booking.start_time);
+  if (!(hoursUntil > 0)) return res.status(400).json({ error: 'Deze sessie is al begonnen of geweest.' });
+  const refundPct = hoursUntil >= 48 ? 100 : (hoursUntil >= 24 ? 50 : 0);
+  const persons = parseInt(req.query.persons, 10);
+  const err = partialCancelError(booking, persons);
+  if (err) return res.status(400).json({ error: err });
+  res.json(computePartialCancel(booking, persons, refundPct));
 });
 
 // POST /api/bookings/:id/confirm-member - confirm booking using subscription credits

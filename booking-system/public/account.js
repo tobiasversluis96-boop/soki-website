@@ -65,7 +65,7 @@
 
   function bookingCard(b, canCancel, isPast) {
     var cancelBtn = canCancel
-      ? '<button class="btn btn--sm" style="background:#FFEBEE;color:#C62828;border:none;cursor:pointer;border-radius:100px;padding:6px 14px;font-size:12px;font-weight:700;font-family:inherit;margin-top:8px;" onclick="cancelBooking(' + b.id + ',\'' + b.date + '\',\'' + b.start_time + '\',' + b.total_cents + ',' + (Number(b.credits_used) || 0) + ')">' + t('booking.cancel') + '</button>'
+      ? '<button class="btn btn--sm" style="background:#FFEBEE;color:#C62828;border:none;cursor:pointer;border-radius:100px;padding:6px 14px;font-size:12px;font-weight:700;font-family:inherit;margin-top:8px;" onclick="cancelBooking(' + b.id + ',\'' + b.date + '\',\'' + b.start_time + '\',' + b.total_cents + ',' + (Number(b.credits_used) || 0) + ',' + (Number(b.group_size) || 1) + ',' + ((b.status === 'confirmed' && !b.is_buyout && Number(b.group_size) > 1) ? 1 : 0) + ')">' + t('booking.cancel') + '</button>'
       : '';
     var qrBtn = (!isPast && b.status === 'confirmed')
       ? '<button class="btn btn--sm" style="background:rgba(217,77,26,0.08);color:#D94D1A;border:none;cursor:pointer;border-radius:100px;padding:6px 14px;font-size:12px;font-weight:700;font-family:inherit;margin-top:8px;" onclick="showQR(' + b.id + ')">QR</button>'
@@ -760,10 +760,29 @@
 
   // Cancel booking
   var cancelConfirmId = null;
-  window.cancelBooking = function(id, date, startTime, totalCents, creditsUsed) {
+  var cancelGroupSize = 1;
+  var cancelFullText = '';
+  window.cancelBooking = function(id, date, startTime, totalCents, creditsUsed, groupSize, partialOk) {
     cancelConfirmId = id;
+    cancelGroupSize = groupSize || 1;
     var isNL = (typeof SOKI_LANG !== 'undefined' ? SOKI_LANG : 'en') === 'nl';
     var body = document.getElementById('cancel-modal-body');
+    // Groepsboeking: kiezen voor hoeveel personen je annuleert
+    var wrap = document.getElementById('cancel-persons-wrap');
+    var sel  = document.getElementById('cancel-persons');
+    if (partialOk && cancelGroupSize > 1) {
+      document.getElementById('cancel-persons-label').textContent = isNL ? 'Voor hoeveel personen wil je annuleren?' : 'How many people do you want to cancel for?';
+      var opts = '';
+      for (var i = 1; i < cancelGroupSize; i++)
+        opts += '<option value="' + i + '">' + i + ' ' + (i === 1 ? (isNL ? 'persoon' : 'person') : (isNL ? 'personen' : 'people')) + (isNL ? ' (rest blijft geboekt)' : ' (rest stays booked)') + '</option>';
+      opts += '<option value="' + cancelGroupSize + '" selected>' + (isNL ? 'Hele boeking (' + cancelGroupSize + ' personen)' : 'Whole booking (' + cancelGroupSize + ' people)') + '</option>';
+      sel.innerHTML = opts;
+      sel.onchange = function () { updateCancelPreview(); };
+      wrap.style.display = 'block';
+    } else {
+      wrap.style.display = 'none';
+      sel.innerHTML = '';
+    }
     if (body && date && startTime) {
       var sessionDt = new Date(date + 'T' + startTime + ':00');
       var hoursUntil = (sessionDt - Date.now()) / 36e5;
@@ -794,9 +813,49 @@
                           : ('This session is within 48 hours, so you get 50% back (' + eur(refundAmt) + ' of ' + eur(totalCents) + ').');
       }
       body.textContent = refundLine;
+      cancelFullText = refundLine;
     }
     document.getElementById('cancel-modal').style.display = 'flex';
   };
+
+  function selectedCancelPersons() {
+    var sel = document.getElementById('cancel-persons');
+    var n = sel && sel.value ? parseInt(sel.value, 10) : cancelGroupSize;
+    return n > 0 && n < cancelGroupSize ? n : null;
+  }
+
+  // Uitleg bij een deelannulering: bedragen komen van de server (zelfde regels)
+  function updateCancelPreview() {
+    var body = document.getElementById('cancel-modal-body');
+    var isNL = (typeof SOKI_LANG !== 'undefined' ? SOKI_LANG : 'en') === 'nl';
+    var n = selectedCancelPersons();
+    if (!n) { body.textContent = cancelFullText; return; }
+    body.textContent = isNL ? 'Berekenen…' : 'Calculating…';
+    var id = cancelConfirmId;
+    fetch('/api/bookings/' + id + '/cancel-preview?persons=' + n, {
+      headers: { 'Authorization': 'Bearer ' + localStorage.getItem('soki_token') },
+    }).then(function (r) { return r.json(); }).then(function (p) {
+      if (id !== cancelConfirmId || n !== selectedCancelPersons()) return;
+      if (p.error) { body.textContent = p.error; return; }
+      var who = n + ' ' + (n === 1 ? (isNL ? 'persoon' : 'person') : (isNL ? 'personen' : 'people'));
+      var rest = cancelGroupSize - n;
+      var txt = isNL
+        ? 'Je annuleert voor ' + who + '. Je boeking blijft staan voor ' + rest + (rest === 1 ? ' persoon' : ' personen') + '. '
+        : 'You cancel for ' + who + '. Your booking stays for ' + rest + (rest === 1 ? ' person' : ' people') + '. ';
+      var back = (p.stripe_refund_cents || 0) + (p.gift_refund_cents || 0);
+      if (back > 0) {
+        txt += isNL ? 'Je krijgt ' + eur(back) + ' terug (' + p.pct + '%)' : 'You get ' + eur(back) + ' back (' + p.pct + '%)';
+        if (p.kantine_refund_cents > 0) txt += isNL ? ', inclusief ' + eur(p.kantine_refund_cents) + ' voor het Kantine-diner' : ', including ' + eur(p.kantine_refund_cents) + ' for the Kantine dinner';
+        if (p.gift_refund_cents > 0) txt += isNL ? ' (' + eur(p.gift_refund_cents) + ' op je cadeaubon)' : ' (' + eur(p.gift_refund_cents) + ' on your gift card)';
+        txt += '.';
+      } else if (p.value_cents > 0) {
+        txt += isNL ? 'Deze sessie is binnen 24 uur, dus je krijgt hiervoor geen geld terug.' : 'This session is within 24 hours, so there is no refund for this.';
+      } else {
+        txt += isNL ? 'Er is niets terug te betalen.' : 'There is nothing to refund.';
+      }
+      body.textContent = txt;
+    }).catch(function () { body.textContent = cancelFullText; });
+  }
 
   document.getElementById('cancel-modal-no').addEventListener('click', function() {
     document.getElementById('cancel-modal').style.display = 'none';
@@ -808,10 +867,12 @@
     var btn = document.getElementById('cancel-modal-yes');
     btn.disabled = true;
     var token = localStorage.getItem('soki_token');
+    var partialN = selectedCancelPersons();
     var res = await fetch('/api/bookings/' + cancelConfirmId + '/cancel', {
       method: 'PATCH',
-      headers: { 'Authorization': 'Bearer ' + token },
-    }).then(function(r) { return r.json(); });
+      headers: partialN ? { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' } : { 'Authorization': 'Bearer ' + token },
+      body: partialN ? JSON.stringify({ persons: partialN }) : undefined,
+    }).then(function(r) { return r.json(); }).catch(function () { return { error: 'Er ging iets mis. / Something went wrong.' }; });
     btn.disabled = false;
     document.getElementById('cancel-modal').style.display = 'none';
     cancelConfirmId = null;
@@ -824,7 +885,11 @@
       var isNL = (typeof SOKI_LANG !== 'undefined' ? SOKI_LANG : 'en') === 'nl';
       var toast = document.getElementById('cancel-error');
       var msg;
-      if (res.refunded && res.refund_amount_cents > 0) {
+      if (res.partial) {
+        var pw = res.persons + ' ' + (res.persons === 1 ? (isNL ? 'persoon' : 'person') : (isNL ? 'personen' : 'people'));
+        msg = isNL ? (pw + ' geannuleerd, je boeking staat nu op ' + res.group_size + '.') : (pw + ' cancelled, your booking is now for ' + res.group_size + '.');
+        if (res.refund_amount_cents > 0) msg += isNL ? (' ' + eur(res.refund_amount_cents) + ' wordt terugbetaald.') : (' ' + eur(res.refund_amount_cents) + ' will be refunded.');
+      } else if (res.refunded && res.refund_amount_cents > 0) {
         msg = isNL
           ? ('Boeking geannuleerd. ' + eur(res.refund_amount_cents) + ' wordt terugbetaald (' + res.refund_pct + '%).')
           : ('Booking cancelled. ' + eur(res.refund_amount_cents) + ' will be refunded (' + res.refund_pct + '%).');

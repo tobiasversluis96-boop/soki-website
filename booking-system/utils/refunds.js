@@ -24,12 +24,16 @@ async function refundBookingCharge(claimed, pct = 100) {
       const intent = await stripe.paymentIntents.retrieve(intentId);
       chargedCents = intent.amount_received || 0;
     }
+    // Al eerder teruggestort (handmatig of bij een deelannulering) en het deel
+    // dat SOKI bij een deelannulering hield, telt niet meer mee
+    const partialKept = Number(claimed.partial_kept_cents) || 0;
+    chargedCents -= (Number(claimed.refunded_cents) || 0) + partialKept;
     if (!(chargedCents > 0)) return none;
     const refundedCents = pct === 100 ? chargedCents : Math.floor(chargedCents * pct / 100);
     const args = { payment_intent: intentId };
     // Alleen bij een deelrefund een bedrag meegeven; zonder bedrag stort Stripe
-    // de hele (resterende) betaling terug
-    if (pct !== 100) args.amount = refundedCents;
+    // de hele (resterende) betaling terug - ook het deel dat SOKI hield
+    if (pct !== 100 || partialKept > 0) args.amount = refundedCents;
     await stripe.refunds.create(args);
     return { ...none, refunded: true, refundedCents };
   } catch (err) {

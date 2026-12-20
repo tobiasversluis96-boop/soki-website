@@ -245,6 +245,10 @@
 <div id="cancel-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:999;align-items:center;justify-content:center;padding:24px;">
   <div style="background:#fff;border-radius:16px;padding:36px 32px;max-width:400px;width:100%;text-align:center;">
     <h3 style="font-family:'Barlow Condensed',Arial,sans-serif;font-weight:700;text-transform:uppercase;font-size:24px;color:var(--brown);margin-bottom:12px;" data-i18n="booking.cancel.title">Cancel booking?</h3>
+    <div id="cancel-persons-wrap" style="display:none;margin-bottom:16px;text-align:left;">
+      <label for="cancel-persons" id="cancel-persons-label" style="display:block;font-size:14px;font-weight:600;color:var(--brown);margin-bottom:6px;"></label>
+      <select id="cancel-persons" style="width:100%;padding:10px 12px;border:1.5px solid #E8D5BF;border-radius:10px;font:inherit;font-size:15px;background:#fff;"></select>
+    </div>
     <p id="cancel-modal-body" style="color:var(--text-muted);margin-bottom:24px;" data-i18n="account.cancelinfo">Cancellations are only possible up to 24 hours before the session. Confirmed bookings will be refunded.</p>
     <div style="display:flex;gap:12px;justify-content:center;">
       <button id="cancel-modal-no" class="btn btn--outline" data-i18n="booking.cancel.no">Keep booking</button>
@@ -258,7 +262,7 @@
 <script src="/translations.js?v=20261220-1"></script>
 <script src="/main.js?v=20261204-1"></script>
 <script src="/js/email-check.js?v=20261019-2"></script>
-<script src="/account.js?v=20261220-1"></script>
+<script src="/account.js?v=20261220-2"></script>
 <script>
 function togglePastBookings() {
   var el   = document.getElementById('past-bookings');

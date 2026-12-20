@@ -411,6 +411,10 @@ async function initializeDB() {
   // alle plekken (group_size = capaciteit); party_size is het echte aantal gasten.
   await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS is_buyout BOOLEAN NOT NULL DEFAULT FALSE');
   await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS party_size INTEGER');
+  // Deelannulering (een deel van de groep haakt af), zie utils/partial-cancel.js
+  await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS partial_cancelled INTEGER NOT NULL DEFAULT 0');
+  await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS partial_kept_cents INTEGER NOT NULL DEFAULT 0');
+  await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS partial_gift_removed_cents INTEGER NOT NULL DEFAULT 0');
   // Custom sessietypes (bijv. massages), zelf aan te maken in het admin panel:
   // geen saunabezoek (telt niet als bezoek), buiten membership/strippenkaart.
   // Optioneel een externe link: dan boekt de gast via die website en niet bij SOKI.
@@ -1555,7 +1559,7 @@ const queries = {
     const { rows } = await pool.query(`
       SELECT b.*,
              u.name AS customer_name, u.email AS customer_email,
-             ts.date, ts.start_time, ts.end_time, ts.artist, ts.edition,
+             ts.date, ts.start_time, ts.end_time, ts.artist, ts.edition, ts.is_private,
              st.name AS session_name, st.duration_min,
              st.is_custom, st.description AS type_description, st.description_nl AS type_description_nl
       FROM bookings b
@@ -2088,6 +2092,47 @@ const queries = {
     } finally {
       client.release();
     }
+  },
+
+  // Deelannulering atomair vastleggen vóór de Stripe-refund: group_size moet
+  // nog kloppen (geen gelijktijdige tweede annulering), anders null.
+  claimPartialCancel: async (id, expectedSize, c) => {
+    const { rows } = await pool.query(
+      `UPDATE bookings SET group_size = group_size - $3,
+              partial_cancelled = partial_cancelled + $3,
+              refunded_cents = refunded_cents + $4,
+              partial_kept_cents = partial_kept_cents + $5,
+              applied_gift_discount_cents = CASE WHEN applied_gift_discount_cents IS NULL THEN NULL
+                                                 ELSE applied_gift_discount_cents - $6 END,
+              partial_gift_removed_cents = partial_gift_removed_cents + $6
+        WHERE id = $1 AND status = 'confirmed' AND group_size = $2 AND group_size > $3
+        RETURNING *`,
+      [id, expectedSize, c.persons, c.stripe_refund_cents, c.stripe_kept_cents, c.gift_removed_cents]);
+    return rows[0] || null;
+  },
+
+  // Terugdraaien als de Stripe-refund mislukt
+  releasePartialCancel: async (id, c) => {
+    await pool.query(
+      `UPDATE bookings SET group_size = group_size + $2,
+              partial_cancelled = GREATEST(0, partial_cancelled - $2),
+              refunded_cents = GREATEST(0, refunded_cents - $3),
+              partial_kept_cents = GREATEST(0, partial_kept_cents - $4),
+              applied_gift_discount_cents = CASE WHEN applied_gift_discount_cents IS NULL THEN NULL
+                                                 ELSE applied_gift_discount_cents + $5 END,
+              partial_gift_removed_cents = GREATEST(0, partial_gift_removed_cents - $5)
+        WHERE id = $1`,
+      [id, c.persons, c.stripe_refund_cents, c.stripe_kept_cents, c.gift_removed_cents]);
+  },
+
+  restoreGiftCardAmount: async (giftCardId, cents) => {
+    if (!giftCardId || !(cents > 0)) return;
+    await pool.query(
+      `UPDATE gift_cards
+       SET remaining_amount_cents = remaining_amount_cents + $2,
+           status = CASE WHEN status = 'depleted' THEN 'active' ELSE status END
+       WHERE id = $1`,
+      [giftCardId, cents]);
   },
 
   claimBookingCancel: async (id, refundPct = 100) => {
