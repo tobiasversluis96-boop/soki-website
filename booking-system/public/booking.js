@@ -31,7 +31,7 @@
     cotenantCents: 0,
     kantineAddon:  false,
     communityRate: false,
-    buyout:        false, // hele sessie privé (groep > 8, slot nog leeg)
+    buyout:        false, // hele sessie privé (groep > 7, slot nog leeg)
     stripe:         null,
     stripeElements: null,
     clientSecret:   null,
@@ -54,7 +54,7 @@
     });
   }
 
-  var MAX_GROUP = 8;
+  var MAX_GROUP = 7;
   function L(nl, en) { return (typeof SOKI_LANG !== 'undefined' && SOKI_LANG === 'nl') ? nl : en; }
 
   function perPersonCents() {
@@ -235,7 +235,7 @@
           state.sessionType = matchType;
           state.slot = slot; // ná loadCalendar (die wist state.slot)
           var saved = parseInt(localStorage.getItem('soki_last_group_size'));
-          state.groupSize = (saved && saved >= 1 && saved <= Math.min(slot.spots_left || 15, 8)) ? saved : 1;
+          state.groupSize = (saved && saved >= 1 && saved <= Math.min(slot.spots_left || 15, MAX_GROUP)) ? saved : 1;
           updateGroup();
           showStep(3);
         });
@@ -685,9 +685,9 @@
   function selectSlot() {
     resetBookingState();
     state.buyout = false;
-    // Load saved group size preference (max 8 per boeking)
+    // Load saved group size preference (max 7 per boeking)
     var saved = parseInt(localStorage.getItem('soki_last_group_size'));
-    if (saved && saved >= 1 && saved <= Math.min(state.slot ? state.slot.spots_left : 15, 8)) {
+    if (saved && saved >= 1 && saved <= Math.min(state.slot ? state.slot.spots_left : 15, MAX_GROUP)) {
       state.groupSize = saved;
     } else {
       state.groupSize = 1;
@@ -697,7 +697,7 @@
   }
 
   // ─── Step 3: Group size ───────────────────────────────────────────────────
-  // Uitleg bij "hele sessie privé": eerst als aanbod (bij 8 personen), daarna
+  // Uitleg bij "hele sessie privé": eerst als aanbod (bij 7 personen), daarna
   // als bevestiging dat de sessie privé is en wat dat kost.
   function renderBuyoutBox(buyoutOk) {
     var box = document.getElementById('group-buyout-box');
@@ -714,7 +714,7 @@
                     'Nobody else can book this session: the sauna is yours alone from ' + state.slot.start_time + ' to ' + state.slot.end_time + '.') + '</span><br>' +
         '<span>' + L('Je betaalt de volledige sessie: ' + cap + ' plekken × ' + pp + ' = <strong>' + price + '</strong>, ongeacht met hoeveel jullie komen (max. ' + cap + ').',
                     'You pay for the full session: ' + cap + ' spots × ' + pp + ' = <strong>' + price + '</strong>, regardless of how many of you come (max. ' + cap + ').') + '</span>' +
-        '<br><a href="#" id="buyout-cancel" style="display:inline-block;margin-top:0.4rem;color:var(--terra,#D94D1A);font-weight:600;">' + L('Toch niet privé (max. 8 personen)', 'Not private after all (max. 8 people)') + '</a>';
+        '<br><a href="#" id="buyout-cancel" style="display:inline-block;margin-top:0.4rem;color:var(--terra,#D94D1A);font-weight:600;">' + L('Toch niet privé (max. ' + MAX_GROUP + ' personen)', 'Not private after all (max. ' + MAX_GROUP + ' people)') + '</a>';
       document.getElementById('buyout-cancel').onclick = function (e) {
         e.preventDefault();
         state.buyout = false;
@@ -724,7 +724,7 @@
       };
     } else {
       box.innerHTML =
-        '<strong style="color:var(--brown,#4A1C0C);">' + L('Met meer dan 8 personen?', 'More than 8 people?') + '</strong><br>' +
+        '<strong style="color:var(--brown,#4A1C0C);">' + L('Met meer dan ' + MAX_GROUP + ' personen?', 'More than ' + MAX_GROUP + ' people?') + '</strong><br>' +
         '<span>' + L('Er heeft nog niemand geboekt voor deze sessie, dus je kunt hem helemaal privé boeken. De sauna is dan alleen voor jullie groep (tot ' + cap + ' personen). Je betaalt de volledige sessie: ' + cap + ' × ' + pp + ' = <strong>' + price + '</strong>.',
                     'Nobody has booked this session yet, so you can book it entirely private. The sauna is then just for your group (up to ' + cap + ' people). You pay for the full session: ' + cap + ' × ' + pp + ' = <strong>' + price + '</strong>.') + '</span>' +
         '<br><button type="button" class="btn btn--primary btn--sm" id="buyout-start" style="margin-top:0.6rem;">' + L('Hele sessie privé boeken', 'Book the entire session privately') + '</button>';
@@ -1348,7 +1348,7 @@
       var max = state.buyout ? state.slot.capacity : (canBuyout() ? MAX_GROUP + 1 : Math.min(state.slot ? state.slot.spots_left : 15, MAX_GROUP));
       if (state.groupSize < max) {
         state.groupSize++;
-        // Voorbij de 8 personen: dan wordt het de hele sessie privé
+        // Voorbij de 7 personen: dan wordt het de hele sessie privé
         if (state.groupSize > MAX_GROUP) state.buyout = true;
         resetBookingState();
         updateGroup();

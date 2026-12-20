@@ -407,7 +407,7 @@ async function initializeDB() {
   // Boeken dicht voor publiek: slot blijft zichtbaar, maar online boeken en de
   // wachtlijst zijn uit. Admin (walk-in, handmatig) kan nog wel boeken.
   await pool.query('ALTER TABLE time_slots ADD COLUMN IF NOT EXISTS booking_closed BOOLEAN NOT NULL DEFAULT FALSE');
-  // Hele sessie uitkopen (groep groter dan 8, slot nog leeg): de boeking claimt
+  // Hele sessie uitkopen (groep groter dan 7, slot nog leeg): de boeking claimt
   // alle plekken (group_size = capaciteit); party_size is het echte aantal gasten.
   await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS is_buyout BOOLEAN NOT NULL DEFAULT FALSE');
   await pool.query('ALTER TABLE bookings ADD COLUMN IF NOT EXISTS party_size INTEGER');

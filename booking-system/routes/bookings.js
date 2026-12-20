@@ -16,7 +16,7 @@ const { isSpecial, isCustom, noCredits } = require('../utils/special');
 const router = express.Router();
 
 // Max personen per gewone boeking; grotere groepen boeken de hele sessie privé
-const MAX_GROUP = 8;
+const MAX_GROUP = 7;
 
 // Wat de klant van een slot te zien krijgt (geen interne notities e.d.)
 function publicSlot(slot) {
@@ -122,10 +122,10 @@ router.post('/', requireAuth, async (req, res) => {
   } else if (group_size < 1 || group_size > 15) {
     return res.status(400).json({ error: 'group_size must be between 1 and 15' });
   } else if (group_size > MAX_GROUP) {
-    // Max 8 p.p. boeking; grotere groepen alleen via privéverhuur (rust voor
+    // Max 7 p.p. boeking; grotere groepen alleen via privéverhuur (rust voor
     // andere bezoekers) - daarvoor moet je contact opnemen.
     return res.status(400).json({
-      error: 'Maximaal 8 personen per boeking. Grotere groep? Mail hello@sokisocialsauna.nl voor privéverhuur.',
+      error: `Maximaal ${MAX_GROUP} personen per boeking. Grotere groep? Mail hello@sokisocialsauna.nl voor privéverhuur.`,
       code: 'GROUP_TOO_LARGE',
     });
   }
