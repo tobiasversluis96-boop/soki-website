@@ -391,7 +391,12 @@
     const monthEntry = (enhanced.revenuePerMonth || []).find(m => m.month === nowMonth);
     const monthRev   = monthEntry ? monthEntry.revenue_cents : 0;
     const proj       = enhanced.currentMonthProjection;
+    const vis = data.visitors || {};
     document.getElementById('stat-grid').innerHTML = [
+      { label: 'Bezoekers totaal', value: vis.persons ?? 0, sub: [
+          `${vis.bookings ?? 0} boekingen · ${vis.customers ?? 0} unieke klanten`,
+          `${vis.persons_month ?? 0} deze maand`,
+        ].join('<br>') },
       { label: 'Totaal boekingen',  value: data.totalBookings,         sub: 'actief' },
       { label: 'Bevestigd',         value: data.confirmedBookings,      sub: 'betaald' },
       { label: 'Omzet deze maand', value: formatEur(monthRev), mask: true, sub: [

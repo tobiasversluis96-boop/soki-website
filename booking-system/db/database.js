@@ -3267,7 +3267,7 @@ const queries = {
   },
 
   getAnalytics: async () => {
-    const [total, confirmed, revenue, giftRevenue, punchRevenue, memberRevenue, perType, perWeek, avgGroup, cancelRate, optIns, buddyStats] = await Promise.all([
+    const [total, confirmed, revenue, giftRevenue, punchRevenue, memberRevenue, perType, perWeek, avgGroup, cancelRate, optIns, buddyStats, visitors] = await Promise.all([
       pool.query("SELECT COUNT(*)::int AS n FROM bookings WHERE status != 'cancelled'"),
       pool.query("SELECT COUNT(*)::int AS n FROM bookings WHERE status = 'confirmed'"),
       // Alleen echt via Stripe betaalde boekingen, zie utils/revenue.js
@@ -3311,6 +3311,20 @@ const queries = {
           (SELECT COUNT(*)::int FROM buddies WHERE status = 'accepted') AS pairs,
           (SELECT COUNT(*)::int FROM buddies WHERE status = 'pending')  AS pending,
           (SELECT COUNT(*)::int FROM users)                          AS total_users`),
+      // Bezoekers: bevestigde boekingen van sessies die al begonnen zijn.
+      // Bij een privé sessie telt het echte aantal personen (party_size).
+      pool.query(`
+        SELECT
+          COALESCE(SUM(COALESCE(b.party_size, b.group_size)), 0)::int AS persons,
+          COUNT(*)::int                                               AS bookings,
+          COUNT(DISTINCT b.user_id)::int                              AS customers,
+          COALESCE(SUM(COALESCE(b.party_size, b.group_size)) FILTER (
+            WHERE ts.date >= to_char(date_trunc('month', NOW() AT TIME ZONE 'Europe/Amsterdam'), 'YYYY-MM-DD')
+          ), 0)::int                                                  AS persons_month
+        FROM bookings b
+        JOIN time_slots ts ON ts.id = b.time_slot_id
+        WHERE b.status = 'confirmed'
+          AND (ts.date || ' ' || ts.start_time) <= to_char(NOW() AT TIME ZONE 'Europe/Amsterdam', 'YYYY-MM-DD HH24:MI')`),
     ]);
     return {
       totalBookings:     total.rows[0].n,
@@ -3325,6 +3339,7 @@ const queries = {
       cancellationRate:  cancelRate.rows[0],
       marketingOptIns:   optIns.rows[0].n,
       buddies:           buddyStats.rows[0],
+      visitors:          visitors.rows[0],
     };
   },
 
