@@ -408,15 +408,6 @@
         ].filter(Boolean).join('<br>') },
       { label: 'Abonnementen',      value: formatEur(enhanced.mrr), mask: true, sub: totalMembers + ' actieve leden · per maand, op wat leden echt betalen' },
       { label: 'Mailinglijst',      value: data.marketingOptIns ?? 0,  sub: 'opt-ins via het boekingsproces' },
-      (() => {
-        const b = data.buddies || {};
-        const pct = b.total_users > 0 ? Math.round((b.with_buddy || 0) / b.total_users * 100) : 0;
-        return { label: "Klanten met buddy's", value: b.with_buddy ?? 0, sub: [
-          `${pct}% van alle klanten`,
-          `${b.with_multiple ?? 0} met 2 of meer buddy's`,
-          `${b.pairs ?? 0} koppels · ${b.pending ?? 0} open verzoeken`,
-        ].join('<br>') };
-      })(),
     ].map(s => `
       <div class="stat-card">
         <div class="stat-card__label">${s.label}</div>
@@ -428,7 +419,7 @@
     renderRevenueChart(enhanced.revenuePerWeek);
     renderOccupancy(enhanced.occupancy);
     renderPeakHeatmap(enhanced.peakDays);
-    renderRetention(enhanced.customerRetention, enhanced.cancellationRate);
+    renderRetention(enhanced.customerRetention, enhanced.cancellationRate, data.buddies);
     renderForwardView(enhanced.forwardView);
     renderSubscriptions(enhanced.subscriptionPlans, enhanced.mrr);
     renderMonthlyRevenueChart(enhanced.revenuePerMonth, enhanced.currentMonthProjection);
@@ -562,7 +553,7 @@
     el.innerHTML = html;
   }
 
-  function renderRetention(retention, cancellation) {
+  function renderRetention(retention, cancellation, buddies) {
     const el = document.getElementById('retention-bars');
     if (!el) return;
 
@@ -593,6 +584,19 @@
         </div>
       `;
     }).join('') || '<p style="color:var(--muted);font-size:13px;">Nog geen data.</p>';
+
+    const b = buddies || {};
+    const pct = b.total_users > 0 ? Math.round((b.with_buddy || 0) / b.total_users * 100) : 0;
+    el.innerHTML += `
+      <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;">
+          <span style="font-size:12px;font-weight:700;color:var(--brown);">Klanten met buddy's</span>
+          <span style="font-size:18px;font-weight:700;color:var(--brown);">${b.with_buddy ?? 0}</span>
+        </div>
+        <div style="font-size:11px;color:var(--muted);margin-top:4px;">
+          ${pct}% van alle klanten · ${b.with_multiple ?? 0} met 2 of meer buddy's · ${b.pairs ?? 0} koppels · ${b.pending ?? 0} open verzoeken
+        </div>
+      </div>`;
   }
 
   function renderForwardView(slots) {

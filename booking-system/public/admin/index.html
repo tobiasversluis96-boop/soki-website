@@ -140,10 +140,15 @@
     /* ── Stat cards ── */
     .stat-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-      gap: 16px;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 12px;
       margin-bottom: 32px;
     }
+    @media (max-width: 1280px) { .stat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 640px)  { .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    #stat-grid .stat-card { padding: 18px 16px; min-width: 0; }
+    #stat-grid .stat-card__value { font-size: 28px; }
+    #stat-grid .stat-card__sub { font-size: 12px; overflow-wrap: anywhere; }
     .stat-card {
       background: #fff;
       border-radius: 14px;
@@ -1819,7 +1824,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script src="/admin/admin.js?v=20261227-1"></script>
+<script src="/admin/admin.js?v=20261227-2"></script>
 <script src="/js/pw-toggle.js"></script>
 </body>
 </html>
